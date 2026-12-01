@@ -866,7 +866,7 @@ function Invoke-ActionRequest {
       $hasElementId = (-not [string]::IsNullOrWhiteSpace($rawElementId))
       if ($hasElementIndex -or $hasElementId) {
         if (-not $win) { throw 'invalid_element: click element requires app or hwnd' }
-        $el = Resolve-TargetElement -Hwnd $win.Hwnd
+        $el = if ($hasElementId) { Resolve-TargetElement -Hwnd $win.Hwnd } else { Find-ElementByIndex -Hwnd $win.Hwnd -Index ([int]$rawElement) }
         $er = $el.Current.BoundingRectangle
         if ($null -eq $er -or $er.IsEmpty -or $er.Width -le 0 -or $er.Height -le 0) { throw 'target_validation_failed: invalid element rectangle' }
         $pt = Resolve-ClickPoint -RawX ($er.X + $er.Width / 2) -RawY ($er.Y + $er.Height / 2) -Win $win -Space screen
