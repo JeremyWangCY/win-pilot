@@ -19,6 +19,7 @@ static class UiText
     internal static string WaitConnecting => T("等待连接…", "Waiting to connect…");
     internal static string PreviewBadge => T("窗口预览", "Window preview");
     internal static string CloseWindow => T("关闭任务窗口", "Close the task window");
+    internal static string MinimizeWindow => T("最小化到任务栏", "Minimize to taskbar");
     internal static string PinToggle => T("切换置顶", "Toggle always-on-top");
     internal static string ResizeToggle => T("放大任务窗口", "Expand the task window");
     internal static string ResizeCollapse => T("收回悬浮窗", "Collapse the task window");
@@ -28,6 +29,7 @@ static class UiText
     internal static string HintAwaitingHuman => T("需要你操作：点击接管开始，完成后点击交还托管", "Action needed: click Take over, then Hand back when done");
     internal static string HintResumeHosting => T("操作完成后交还给 AI 继续托管", "Return control to AI");
     internal static string HintResize => T("放大 / 收回任务窗口（仅观看，需点接管才能操控）", "Expand / collapse (view only; click Take over to interact)");
+    internal static string HintMinimize => T("最小化到任务栏（AI 仍在后台运行）", "Minimize to taskbar (AI keeps running)");
     internal static string HintPin => T("置顶 / 取消置顶", "Always on top / normal");
     internal static string HintClose => T("关闭任务窗口", "Close the task window");
 

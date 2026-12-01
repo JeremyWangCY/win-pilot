@@ -279,7 +279,7 @@ sealed class DesktopWindow : Form
         uint? reported=ChildSessionQuery.ReportedChild(out uint value)?value:null;
         return ChildSessionQuery.TryResolve(LiveSnapshot(),sessionBaseline,(uint)parentSession,reported,out sid,out pending);
     }
-    readonly Button controlToggle,windowSize,pinWindow;
+    readonly Button controlToggle,minimizeWindow,windowSize,pinWindow;
     readonly ToolStripMenuItem loginSettings;
     readonly ContextMenuStrip windowMenu=new();
     readonly ToolTip windowHints=new(){ShowAlways=true};
@@ -316,6 +316,8 @@ sealed class DesktopWindow : Form
             Color bd=highlighted?bg:Palette.Line;
             PaintPillButton(e.Graphics,controlToggle.ClientRectangle,controlToggle.Text,controlToggle.Font,bg,fg,bd);
         };
+        minimizeWindow=Button("",()=>{Native.ShowWindow(Handle,6);WindowState=FormWindowState.Minimized;return Task.CompletedTask;});minimizeWindow.Name="task-window-minimize";minimizeWindow.AccessibleName=UiText.MinimizeWindow;
+        minimizeWindow.Paint+=(_,e)=>PaintGlyph(e.Graphics,minimizeWindow.ClientRectangle,Glyph.Minimize);
         windowSize=Button("",()=>{ToggleWindowSize();return Task.CompletedTask;});windowSize.Name="task-window-size";windowSize.AccessibleName=UiText.ResizeToggle;
         windowSize.Paint+=(_,e)=>PaintGlyph(e.Graphics,windowSize.ClientRectangle,expanded?Glyph.Restore:Glyph.Expand);
         pinWindow=Button("",()=>{TopMost=!TopMost;pinWindow!.Invalidate();return Task.CompletedTask;});pinWindow.Name="task-window-pin";pinWindow.AccessibleName=UiText.PinToggle;
@@ -325,15 +327,15 @@ sealed class DesktopWindow : Form
         closeWindow.MouseEnter+=(_,_)=>{closeHot=true;closeWindow.Invalidate();};
         closeWindow.MouseLeave+=(_,_)=>{closeHot=false;closeWindow.Invalidate();};
         closeWindow.Paint+=(_,e)=>PaintGlyph(e.Graphics,closeWindow.ClientRectangle,Glyph.Close,ink:closeHot?Color.White:null);
-        foreach(var button in new[]{windowSize,pinWindow,closeWindow}){button.AutoSize=false;button.Size=new(30,26);button.Margin=new Padding(2,0,1,0);button.FlatAppearance.BorderSize=0;button.FlatAppearance.MouseOverBackColor=Palette.Hover;button.FlatAppearance.MouseDownBackColor=Palette.LineSoft;button.TabStop=false;}
+        foreach(var button in new[]{minimizeWindow,windowSize,pinWindow,closeWindow}){button.AutoSize=false;button.Size=new(30,26);button.Margin=new Padding(2,0,1,0);button.FlatAppearance.BorderSize=0;button.FlatAppearance.MouseOverBackColor=Palette.Hover;button.FlatAppearance.MouseDownBackColor=Palette.LineSoft;button.TabStop=false;}
         closeWindow.FlatAppearance.MouseOverBackColor=Palette.Danger;closeWindow.FlatAppearance.MouseDownBackColor=ControlPaint.Dark(Palette.Danger,0.1f);
         badge.Paint+=(_,e)=>{
             e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             float cy=badge.ClientSize.Height/2f;
             using var dot=new SolidBrush(StateTone());e.Graphics.FillEllipse(dot,10.5f,cy-3.5f,7,7);
         };
-        windowHints.SetToolTip(controlToggle,UiText.HintTakeOver);windowHints.SetToolTip(windowSize,UiText.HintResize);windowHints.SetToolTip(pinWindow,UiText.HintPin);windowHints.SetToolTip(closeWindow,UiText.HintClose);
-        tools.Controls.AddRange([controlToggle,windowSize,pinWindow,closeWindow]);top.Controls.Add(badge);top.Controls.Add(tools);
+        windowHints.SetToolTip(controlToggle,UiText.HintTakeOver);windowHints.SetToolTip(minimizeWindow,UiText.HintMinimize);windowHints.SetToolTip(windowSize,UiText.HintResize);windowHints.SetToolTip(pinWindow,UiText.HintPin);windowHints.SetToolTip(closeWindow,UiText.HintClose);
+        tools.Controls.AddRange([controlToggle,minimizeWindow,windowSize,pinWindow,closeWindow]);top.Controls.Add(badge);top.Controls.Add(tools);
         Controls.Add(canvas);Controls.Add(top);canvas.Controls.Add(notice);
         Point? dragOrigin=null;Point windowOrigin=default;
         foreach(var surface in new Control[]{top,badge}){
@@ -353,6 +355,13 @@ sealed class DesktopWindow : Form
         Disposed+=(_,_)=>{windowMenu.Dispose();windowHints.Dispose();};
     }
     protected override bool ShowWithoutActivation=>previewOnly;
+    protected override CreateParams CreateParams {
+        get {
+            var cp=base.CreateParams;
+            cp.Style|=0x00020000|0x00080000; // WS_MINIMIZEBOX | WS_SYSMENU: lets borderless form minimize/restore cleanly
+            return cp;
+        }
+    }
     // Windows 11 rounds and outlines a borderless window when asked; older builds
     // reject the attributes and keep the painted 1px frame.
     bool dwmFrame;
@@ -399,7 +408,9 @@ sealed class DesktopWindow : Form
     {
         if(closing||startupCancellation.IsCancellationRequested)return Program.Fail("task_desktop_closed","任务窗口正在结束，拒绝新操作。");
         if(previewOnly)return Program.Fail("task_desktop_preview_only","当前窗口仅供预览，不执行电脑动作。");
-        Show(); Native.ShowWindow(Handle,5); if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
+        Show();
+        if(WindowState==FormWindowState.Minimized){WindowState=FormWindowState.Normal;Native.ShowWindow(Handle,9);}
+        else Native.ShowWindow(Handle,5);
         if(!expanded)ToggleWindowSize();
         Activate();
         var result=await Pause(false);
@@ -415,7 +426,7 @@ sealed class DesktopWindow : Form
     // sign picks up whatever the font renders, which drifts between Windows builds
     // and looks nothing like the rest of the product; these are fixed 20x20
     // strokes on a 1.4px grid in the same ink as the labels.
-    enum Glyph { Expand, Restore, Pin, Close }
+    enum Glyph { Minimize, Expand, Restore, Pin, Close }
     static void PaintPillButton(Graphics g,Rectangle bounds,string text,Font font,Color fill,Color ink,Color border)
     {
         g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
@@ -437,6 +448,9 @@ sealed class DesktopWindow : Form
         float cx=bounds.Width/2f, cy=bounds.Height/2f;
         using var pen=new Pen(ink??Palette.Ink,1.4f){StartCap=System.Drawing.Drawing2D.LineCap.Round,EndCap=System.Drawing.Drawing2D.LineCap.Round,LineJoin=System.Drawing.Drawing2D.LineJoin.Round};
         switch(glyph){
+            case Glyph.Minimize:
+                g.DrawLine(pen,cx-5,cy+1,cx+5,cy+1);
+                break;
             case Glyph.Expand:
                 // Two opposing corners: the conventional "make bigger" mark.
                 g.DrawLines(pen,[new PointF(cx-5,cy+1),new PointF(cx-5,cy+5),new PointF(cx-1,cy+5)]);
