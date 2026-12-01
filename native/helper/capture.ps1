@@ -139,14 +139,23 @@ function Do-AppState {
         scale = 1
         window_rect = @{ x = $win.Rect.Left; y = $win.Rect.Top }
         method = 'windows_graphics_capture'
+        captured_at = [DateTime]::UtcNow.ToString('o')
+        stale_frame = $false
       }
     }
     if (-not $shot) {
     # Occlusion-immune capture ONLY (no screen-DC degradation): tier 1 WGC bridge,
     # tier 2 PrintWindow multi-mode (flags 2 -> 0 -> 3). Both ask the WINDOW to
     # produce its own frame, so a covering window can never leak into the shot.
-    # When neither can render (DirectComposition/UWP without WGC, or fully hung),
-    # we report a legible error instead of capturing the occluder.
+    # When WGC failed, nudge the window to repaint before PrintWindow so cached
+    # compositor buffers are less likely to return an old frame.
+    if ($wgc -and -not $wgc.ok) {
+      try {
+        $rdwFlags = [uint32]([DshWin32]::RDW_INVALIDATE -bor [DshWin32]::RDW_ERASE -bor [DshWin32]::RDW_ALLCHILDREN -bor [DshWin32]::RDW_UPDATENOW -bor [DshWin32]::RDW_FRAME)
+        $null = [DshWin32]::RedrawWindow($win.Hwnd, [IntPtr]::Zero, [IntPtr]::Zero, $rdwFlags)
+        Start-Sleep -Milliseconds 30
+      } catch { }
+    }
     $bmp = $null
     $ok = $false
     $black = $true
@@ -180,10 +189,13 @@ function Do-AppState {
         scale = 1
         window_rect = @{ x = $win.Rect.Left; y = $win.Rect.Top }
         method = 'print_window'
+        captured_at = [DateTime]::UtcNow.ToString('o')
       }
       if ($wgc -and -not $wgc.ok) {
         $shot.wgc_error = $wgc.error
         if ($wgc.detail) { $shot.wgc_detail = $wgc.detail }
+        $shot.stale_frame = $true
+        $shot.fallback_reason = if ($wgc.detail) { "$($wgc.error): $($wgc.detail)" } else { [string]$wgc.error }
       }
       if ($minimized) { $shot.error = 'window_minimized; screenshot is blank' }
     } elseif (-not $minimized) {

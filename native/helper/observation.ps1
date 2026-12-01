@@ -784,6 +784,76 @@ function Find-ElementByIndex {
   throw "element_not_found: index $Index was not in this observation; refresh get_app_state"
 }
 
+function Find-ElementByStableId {
+  param([IntPtr]$Hwnd, [string]$ElementId)
+  if ([string]::IsNullOrWhiteSpace($ElementId)) {
+    throw 'element_not_found: element_id is empty'
+  }
+  $targetId = $ElementId.Trim()
+  # Fast path: check live cached elements for this window without requiring an unexpired snapshot_id.
+  if ($script:cachedTreeHwnd -eq $Hwnd -and $null -ne $script:cachedElements) {
+    foreach ($entry in $script:cachedElements.GetEnumerator()) {
+      $cand = $entry.Value
+      try {
+        $null = $cand.Current.ProcessId
+        if ((Get-StableElementId $cand) -ceq $targetId) {
+          return $cand
+        }
+      } catch { }
+    }
+  }
+  # Fallback: walk the live UIA tree of the target window to locate the stable element_id directly.
+  $root = $null
+  try { $root = [System.Windows.Automation.AutomationElement]::FromHandle($Hwnd) } catch { $root = $null }
+  if ($null -eq $root) {
+    throw "element_not_found: could not access UIA root for hwnd $($Hwnd.ToInt64())"
+  }
+  $desc = $null
+  try {
+    $desc = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+  } catch { $desc = $null }
+  if ($null -ne $desc) {
+    $matches = New-Object System.Collections.Generic.List[object]
+    foreach ($el in $desc) {
+      try {
+        if ((Get-StableElementId $el) -ceq $targetId) {
+          $matches.Add($el)
+          if ($matches.Count -gt 1) { break }
+        }
+      } catch { }
+    }
+    if ($matches.Count -eq 1) { return $matches[0] }
+    if ($matches.Count -gt 1) {
+      throw "element_not_found: element_id '$targetId' matched multiple controls; refresh get_window_state"
+    }
+  }
+  throw "element_not_found: element_id '$targetId' was not found in window $($Hwnd.ToInt64()); refresh get_window_state"
+}
+
+function Resolve-TargetElement {
+  param([IntPtr]$Hwnd)
+  $rawElementId = [string](Get-PayloadValue 'element_id')
+  $rawElement = Get-PayloadValue 'element'
+  $hasIndex = ($null -ne $rawElement -and -not [string]::IsNullOrWhiteSpace([string]$rawElement) -and [int]$rawElement -gt 0)
+  if (-not [string]::IsNullOrWhiteSpace($rawElementId)) {
+    # When element_id is provided without a snapshot_id (or with an expired snapshot),
+    # resolve directly by stable UIA RuntimeId so callers don't pay for a full tree refresh.
+    $snapId = Get-PayloadValue 'snapshot_id'
+    if ($hasIndex -and $snapId) {
+      try {
+        return Find-ElementByIndex -Hwnd $Hwnd -Index ([int]$rawElement)
+      } catch {
+        # Snapshot expired or shifted: fall through to stable element_id lookup.
+      }
+    }
+    return Find-ElementByStableId -Hwnd $Hwnd -ElementId $rawElementId
+  }
+  if ($hasIndex) {
+    return Find-ElementByIndex -Hwnd $Hwnd -Index ([int]$rawElement)
+  }
+  throw 'element_not_found: pass element_index (with snapshot_id) or element_id'
+}
+
 function Get-ElementIdentity {
   param($Element)
   $c = $Element.Current
@@ -803,7 +873,7 @@ function Assert-Observation {
   }
   if (-not $script:observation -or [string]$script:observation.control_session_id -cne (Get-ControlSessionId) -or $id -cne $script:observation.id -or
       $Hwnd -ne $script:observation.hwnd -or
-      ([DateTime]::UtcNow - $script:observation.created).TotalSeconds -gt 60) {
+      ([DateTime]::UtcNow - $script:observation.created).TotalSeconds -gt 300) {
     throw 'stale_snapshot: snapshot expired, consumed, or belongs to another window; refresh get_app_state'
   }
   $r = [DshWin32]::GetDwmRect($Hwnd)
@@ -825,7 +895,7 @@ function Assert-ScreenshotBinding {
     if ($Hwnd -eq [IntPtr]::Zero -or -not $shot -or $shot.hwnd -ne $Hwnd) { return }
     $id = $shot.id
   }
-  if (-not $shot -or [string]$shot.control_session_id -cne (Get-ControlSessionId) -or $id -cne $shot.id -or ([DateTime]::UtcNow - $shot.created).TotalSeconds -gt 60) {
+  if (-not $shot -or [string]$shot.control_session_id -cne (Get-ControlSessionId) -or $id -cne $shot.id -or ([DateTime]::UtcNow - $shot.created).TotalSeconds -gt 300) {
     throw 'stale_screenshot: screenshot_id expired, consumed, or was not produced by this host'
   }
   if ($Hwnd -ne [IntPtr]::Zero -and $shot.hwnd -ne [IntPtr]::Zero -and $Hwnd -ne $shot.hwnd) {

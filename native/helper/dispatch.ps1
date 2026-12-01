@@ -189,18 +189,105 @@ function Test-ProcessDescendant {
   return $false
 }
 
+$script:lastForegroundDiagnostics = $null
+
+function Get-ForegroundDiagnostics {
+  param([IntPtr]$TargetHwnd, [int]$Attempts, [int64]$ElapsedMs, [int]$TimeoutMs)
+  $fg = [DshWin32]::GetForegroundWindow()
+  $fgHwnd = $fg.ToInt64()
+  $fgPid = [uint32]0
+  $fgProc = ''
+  $fgTitle = ''
+  if ($fg -ne [IntPtr]::Zero) {
+    $null = [DshWin32]::GetWindowThreadProcessId($fg, [ref]$fgPid)
+    if ($fgPid -gt 0) {
+      $fgProc = Get-ProcessNameFast -ProcessId ([int]$fgPid) -Cache $null
+    }
+    $sb = New-Object System.Text.StringBuilder(512)
+    $null = [DshWin32]::GetWindowText($fg, $sb, 512)
+    $fgTitle = $sb.ToString()
+  }
+  $sid = [uint32]0
+  $hasSid = $false
+  try { $hasSid = [DshWin32]::ProcessIdToSessionId([uint32]$PID, [ref]$sid) } catch { $hasSid = $false }
+  $isRemote = $false
+  try { $isRemote = ([DshWin32]::GetSystemMetrics(0x1000) -ne 0) } catch { $isRemote = $false }
+  $locked = $false
+  try { $locked = Test-DesktopLocked } catch { $locked = $false }
+  $reason = if ($locked) {
+    'desktop_locked'
+  } elseif ($fg -eq [IntPtr]::Zero) {
+    'no_foreground_window_or_session_detached'
+  } else {
+    'foreground_lock_timeout'
+  }
+  return @{
+    target_hwnd = $TargetHwnd.ToInt64()
+    foreground_hwnd = $fgHwnd
+    foreground_pid = [int]$fgPid
+    foreground_process = $fgProc
+    foreground_title = $fgTitle
+    windows_session_id = if ($hasSid) { [int]$sid } else { $null }
+    is_remote_session = [bool]$isRemote
+    attempts = $Attempts
+    elapsed_ms = $ElapsedMs
+    timeout_ms = $TimeoutMs
+    reason = $reason
+  }
+}
+
 function Assert-ForegroundTarget {
-  param($Win)
-  [DshWin32]::ForceForeground($Win.Hwnd)
-  Start-Sleep -Milliseconds 150
-  $foreground = [DshWin32]::GetForegroundWindow()
-  $focused = ($foreground -eq $Win.Hwnd -or [DshWin32]::IsChild($Win.Hwnd, $foreground))
+  param($Win, [int]$TimeoutMs = 0)
+  $script:lastForegroundDiagnostics = $null
+  if ($TimeoutMs -le 0) {
+    $rawTimeout = Get-PayloadValue 'activation_timeout_ms'
+    if ($null -ne $rawTimeout -and [int]$rawTimeout -gt 0) {
+      $TimeoutMs = [int]$rawTimeout
+    } else {
+      $TimeoutMs = 1000
+    }
+  }
+  $TimeoutMs = [Math]::Max(150, [Math]::Min(10000, $TimeoutMs))
+  $sw = [System.Diagnostics.Stopwatch]::StartNew()
+  $attempts = 0
+  $focused = $false
+  while ($true) {
+    $attempts++
+    [DshWin32]::ForceForeground($Win.Hwnd)
+    $sleepMs = if ($attempts -eq 1) { 150 } else { 100 }
+    $remaining = $TimeoutMs - [int]$sw.ElapsedMilliseconds
+    if ($remaining -gt 0) {
+      Start-Sleep -Milliseconds ([Math]::Min($sleepMs, $remaining))
+    }
+    $foreground = [DshWin32]::GetForegroundWindow()
+    $focused = ($foreground -eq $Win.Hwnd -or [DshWin32]::IsChild($Win.Hwnd, $foreground))
+    if ($focused -or $sw.ElapsedMilliseconds -ge $TimeoutMs) { break }
+  }
+  $sw.Stop()
   if (-not $focused) {
+    $diag = Get-ForegroundDiagnostics -TargetHwnd $Win.Hwnd -Attempts $attempts -ElapsedMs $sw.ElapsedMilliseconds -TimeoutMs $TimeoutMs
+    $script:lastForegroundDiagnostics = $diag
     # SendInput has no HWND target. Continuing after a failed activation would
     # deliver real input to whichever app the user is actually using.
-    throw "foreground_activation_unconfirmed: target hwnd $($Win.Hwnd.ToInt64()) did not become foreground; no real input was sent"
+    throw ("foreground_activation_unconfirmed: target hwnd {0} did not become foreground after {1} attempts ({2}ms, reason={3}); foreground held by hwnd={4} pid={5} process='{6}' title='{7}' (session={8}, remote={9}); no real input was sent" -f `
+      $diag.target_hwnd, $diag.attempts, $diag.elapsed_ms, $diag.reason, `
+      $diag.foreground_hwnd, $diag.foreground_pid, $diag.foreground_process, $diag.foreground_title, `
+      $diag.windows_session_id, $diag.is_remote_session)
   }
   return $true
+}
+
+function Get-SupportedSecondaryActions {
+  param($Element)
+  $supported = New-Object System.Collections.Generic.List[string]
+  if ($null -eq $Element) { return ,@() }
+  $dummy = $null
+  try { if ($Element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$dummy)) { $supported.Add('invoke') } } catch { }
+  try { if ($Element.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$dummy)) { $supported.Add('expand'); $supported.Add('collapse') } } catch { }
+  try { if ($Element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$dummy)) { $supported.Add('toggle') } } catch { }
+  try { if ($Element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$dummy)) { $supported.Add('select') } } catch { }
+  try { if ($Element.TryGetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern, [ref]$dummy)) { $supported.Add('scroll_down'); $supported.Add('scroll_up') } } catch { }
+  return ,($supported.ToArray())
 }
 
 function Invoke-BackgroundRangeScroll {
@@ -774,14 +861,18 @@ function Invoke-ActionRequest {
       Assert-ScreenshotBinding -Hwnd $(if ($win) { $win.Hwnd } else { [IntPtr]::Zero })
       $el = $null
       $expectedName = [string](Get-PayloadValue 'expected_name')
-      if ($null -ne $rawElement) {
-        if (-not $win -or [string]::IsNullOrWhiteSpace([string]$rawElement) -or [int]$rawElement -lt 1) { throw 'invalid_element: click element requires app and a positive index' }
-        $el = Find-ElementByIndex -Hwnd $win.Hwnd -Index ([int]$rawElement)
+      $rawElementId = [string](Get-PayloadValue 'element_id')
+      $hasElementIndex = ($null -ne $rawElement -and -not [string]::IsNullOrWhiteSpace([string]$rawElement) -and [int]$rawElement -gt 0)
+      $hasElementId = (-not [string]::IsNullOrWhiteSpace($rawElementId))
+      if ($hasElementIndex -or $hasElementId) {
+        if (-not $win) { throw 'invalid_element: click element requires app or hwnd' }
+        $el = Resolve-TargetElement -Hwnd $win.Hwnd
         $er = $el.Current.BoundingRectangle
         if ($null -eq $er -or $er.IsEmpty -or $er.Width -le 0 -or $er.Height -le 0) { throw 'target_validation_failed: invalid element rectangle' }
         $pt = Resolve-ClickPoint -RawX ($er.X + $er.Width / 2) -RawY ($er.Y + $er.Height / 2) -Win $win -Space screen
         Assert-ClickTarget -Element $el -Hwnd $win.Hwnd -X $pt[0] -Y $pt[1] -ExpectedName $expectedName
-        $result.element = [int]$rawElement
+        if ($hasElementIndex) { $result.element = [int]$rawElement }
+        if ($hasElementId) { $result.element_id = $rawElementId }
       } else {
         $pt = Resolve-ClickPoint -RawX $rawX -RawY $rawY -Win $win -Space ([string](Get-PayloadValue 'coordinate_space'))
         if ($win -and $dispatch -eq 'background' -and [string]::IsNullOrWhiteSpace($expectedName)) {
@@ -861,6 +952,8 @@ function Invoke-ActionRequest {
             $result.message = "Background $label at ($sx, $sy): no target window found at that point. Use dispatch=foreground."
           }
         }
+        $result.button = $button
+        $result.click_count = $clickCount
         $result.clicked = @{ x = $sx; y = $sy }
       } else {
         # SendInput lands on whatever is under the point, so a named coordinate
@@ -890,14 +983,18 @@ function Invoke-ActionRequest {
 
     'set_value' {
       $app = Get-PayloadValue 'app'
-      $element = [int](Get-PayloadValue 'element')
+      $rawElement = Get-PayloadValue 'element'
+      $rawElementId = [string](Get-PayloadValue 'element_id')
+      $element = if ($null -ne $rawElement -and -not [string]::IsNullOrWhiteSpace([string]$rawElement)) { [int]$rawElement } else { 0 }
+      $elementLabel = if (-not [string]::IsNullOrWhiteSpace($rawElementId)) { $rawElementId } else { [string]$element }
       $value = Get-PayloadValue 'value'
       $dispatch = Get-Dispatch
       $win = Resolve-TargetWindow -App $app -Index ([int](Get-PayloadValue 'window_index'))
       if ($dispatch -eq 'foreground') {
         $result.focus_ok = Assert-ForegroundTarget -Win $win
       }
-      $el = Find-ElementByIndex -Hwnd $win.Hwnd -Index $element
+      $el = Resolve-TargetElement -Hwnd $win.Hwnd
+      if (-not [string]::IsNullOrWhiteSpace($rawElementId)) { $result.element_id = $rawElementId }
       Assert-ConsequenceConfirmation -Element $el
       Assert-SensitiveConfirmation -Element $el
       $cap = Get-BackgroundCapabilityRecord -Hwnd $win.Hwnd -Element $el
@@ -1041,16 +1138,22 @@ function Invoke-ActionRequest {
           $h = Find-ChromiumRenderHwnd -Hwnd $win.Hwnd
           if ($h -ne [IntPtr]::Zero) { $postKey = $true } else { $h = $win.Hwnd }
         }
+        $chordLabel = if ($mods) { "$mods+$key" } else { $key }
         $pt = Get-OverlayPoint-WindowCenter $win
-        Notify-Cursor -X $pt[0] -Y $pt[1] -Label ('key ' + $key)
+        Notify-Cursor -X $pt[0] -Y $pt[1] -Label ('key ' + $chordLabel)
         Send-BackgroundKey -Hwnd $h -Key $key -Modifiers $mods -Async:$postKey
         $result.method = 'wm_key'
+        $result.key = $key
+        if ($mods) { $result.modifiers = $mods }
         if ($postKey) { $result.async = $true }
-        $result.message = "Sent $key (wm_key) to hwnd $($h.ToInt64()); accelerator/menu handling is app-dependent"
+        $result.message = "Sent $chordLabel (wm_key) to hwnd $($h.ToInt64()); accelerator/menu handling is app-dependent"
         break
       }
+      $chordLabel = if ($mods) { "$mods+$key" } else { $key }
       [DshWin32]::KeyChord($key, $mods)
-      $result.message = "Pressed $key"
+      $result.key = $key
+      if ($mods) { $result.modifiers = $mods }
+      $result.message = "Pressed $chordLabel"
     }
 
     'scroll' {
@@ -2155,35 +2258,55 @@ function Invoke-ActionRequest {
 
     'perform_secondary_action' {
       $app = Get-PayloadValue 'app'
-      $element = [int](Get-PayloadValue 'element')
+      $rawElement = Get-PayloadValue 'element'
+      $rawElementId = [string](Get-PayloadValue 'element_id')
+      $element = if ($null -ne $rawElement -and -not [string]::IsNullOrWhiteSpace([string]$rawElement)) { [int]$rawElement } else { 0 }
+      $elementLabel = if (-not [string]::IsNullOrWhiteSpace($rawElementId)) { $rawElementId } else { [string]$element }
       $perform = ([string](Get-PayloadValue 'secondary_action')).Trim().ToLowerInvariant()
       $supportedPerforms = 'invoke, press, click, toggle, switch, select, add_to_selection, remove_from_selection, expand, collapse, focus, set_focus, scroll_up, scroll_down, scroll_left, scroll_right'
       $dispatch = Get-Dispatch
+      if (-not $perform) {
+        throw "perform_secondary_action requires 'secondary_action' (supported: $supportedPerforms)"
+      }
+      $needsForeground = ($perform -in @('focus', 'set_focus'))
       $win = Resolve-TargetWindow -App $app -Index ([int](Get-PayloadValue 'window_index'))
-      if ($dispatch -eq 'foreground') {
+      # UIA pattern actions (InvokePattern, TogglePattern, SelectionItemPattern,
+      # ExpandCollapsePattern, ScrollPattern) do not use SendInput and do not
+      # require the window to be foreground. Only explicit focus actions need
+      # foreground activation.
+      if ($needsForeground -and $dispatch -eq 'foreground') {
         $result.focus_ok = Assert-ForegroundTarget -Win $win
       }
-      $el = Find-ElementByIndex -Hwnd $win.Hwnd -Index $element
+      $el = Resolve-TargetElement -Hwnd $win.Hwnd
+      if (-not [string]::IsNullOrWhiteSpace($rawElementId)) { $result.element_id = $rawElementId }
+      if (-not $needsForeground) {
+        $isEnabled = $true
+        try { $isEnabled = [bool]$el.Current.IsEnabled } catch { $isEnabled = $true }
+        if (-not $isEnabled) {
+          throw "element_disabled: element $elementLabel is disabled (IsEnabled=false); cannot perform '$perform'"
+        }
+        $result.dispatch = 'background'
+      }
       Assert-ConsequenceConfirmation -Element $el
-      if ($dispatch -eq 'background') {
+      if ($dispatch -eq 'background' -or -not $needsForeground) {
         $pt = Get-OverlayPoint-Element -Element $el -Win $win
         if ($pt) {
           Notify-Cursor -X $pt[0] -Y $pt[1] -Label ('perform ' + $perform)
         }
       }
-      if (-not $perform) {
-        throw "perform_secondary_action requires 'secondary_action' (supported: $supportedPerforms)"
-      }
       if ($perform -in @('invoke', 'press', 'click')) {
         $resolvedPattern = Resolve-BackgroundPattern -Hwnd $win.Hwnd -Element $el -Name 'invoke' -Pattern ([System.Windows.Automation.InvokePattern]::Pattern)
         if (-not $resolvedPattern.supported) {
-          if ($dispatch -eq 'background') { $result.background_unavailable = $true; $result.method = if ($resolvedPattern.cached) { 'capability_cache' } else { 'capability_cache_update' }; $result.message = "Element $element does not support InvokePattern; unsupported background path cached."; break }
-          throw "element $element does not support InvokePattern; cannot perform '$perform'"
+          $alt = Get-SupportedSecondaryActions -Element $el
+          $altHint = if ($alt.Count -gt 0) { " Try secondary_action='$($alt[0])' (supported: $($alt -join ', '))." } else { '' }
+          if ($alt.Count -gt 0) { $result.supported_secondary_actions = $alt }
+          if ($dispatch -eq 'background') { $result.background_unavailable = $true; $result.method = if ($resolvedPattern.cached) { 'capability_cache' } else { 'capability_cache_update' }; $result.message = "Element $elementLabel does not support InvokePattern; unsupported background path cached.$altHint"; break }
+          throw "element $elementLabel does not support InvokePattern; cannot perform '$perform'.$altHint"
         }
         $ip = $resolvedPattern.pattern
         [WinPilotInputMonitor]::Check(); [WinPilotInputMonitor]::MarkDispatched(); $ip.Invoke()
         $result.method = 'invoke_pattern'
-        $result.message = "Performed '$perform' on element $element via InvokePattern"
+        $result.message = "Performed '$perform' on element $elementLabel via InvokePattern"
       } elseif ($perform -in @('toggle', 'switch')) {
         $resolvedPattern = Resolve-BackgroundPattern -Hwnd $win.Hwnd -Element $el -Name 'toggle' -Pattern ([System.Windows.Automation.TogglePattern]::Pattern)
         if (-not $resolvedPattern.supported) {
@@ -2394,6 +2517,10 @@ function Invoke-ActionRequest {
 catch {
   $result.ok = $false
   $result.message = "$($_.Exception.Message)"
+  if ($null -ne $script:lastForegroundDiagnostics) {
+    $result.foreground_diagnostics = $script:lastForegroundDiagnostics
+    $script:lastForegroundDiagnostics = $null
+  }
   if ($result.message -match '(user_input_interrupted|observation_required|input_monitor_unavailable|operation_cancelled):') {
     $result.error_code = $Matches[1]
     $result.action_sent = [WinPilotInputMonitor]::HasDispatched
@@ -2481,7 +2608,7 @@ finally {
       # This is an observed, bounded read-only condition failure, not an
       # ambiguous transport or input outcome. Preserve its retry-safe meaning.
       $result.outcome = 'not_executed'
-    } elseif ($result.message -match '^(snapshot_required|stale_snapshot|stale_screenshot|target_required|target_mismatch|ambiguous_window|app_not_found|window_not_found|element_not_found|background_unavailable|target_read_only|foreground_activation_unconfirmed|invalid_paste_format|clipboard_unavailable|clipboard_changed|launch_failed):') {
+    } elseif ($result.message -match '^(snapshot_required|stale_snapshot|stale_screenshot|target_required|target_mismatch|ambiguous_window|app_not_found|window_not_found|element_not_found|element_disabled|background_unavailable|target_read_only|foreground_activation_unconfirmed|invalid_paste_format|clipboard_unavailable|clipboard_changed|launch_failed):') {
       # launch_failed means ShellExecuteEx refused the request, so no process
       # was started: that is a definite not_executed outcome, not an ambiguous
       # one that would invite the caller to observe for a window that cannot exist.

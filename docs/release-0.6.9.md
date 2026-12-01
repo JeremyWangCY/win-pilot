@@ -1,0 +1,11 @@
+# Win-Pilot v0.6.9
+
+## Highlights
+
+- **Zero-foreground UIA pattern execution (`perform_secondary_action`)**: UIA pattern actions (`invoke`, `toggle`, `select`, `expand`, `collapse`, `scroll_*`) no longer trigger foreground activation gates (`foreground_activation_unconfirmed`) and default to `dispatch: "background"`. Only explicit `focus`/`set_focus` requires foreground. Disabled controls fail clearly with `element_disabled`, and unsupported `InvokePattern` controls (such as menu/dropdown buttons) now return `supported_secondary_actions` (e.g. suggesting `secondary_action: "expand"`).
+- **Foreground activation diagnostics & configurable timeout**: `Assert-ForegroundTarget` and `activate_window` now retry within a configurable `activation_timeout_ms` budget (default `1000ms`, range `150–10000ms`) and return structured `foreground_diagnostics` (`foreground_hwnd`, `foreground_pid`, `foreground_process`, `foreground_title`, `windows_session_id`, `is_remote_session`, `attempts`, `elapsed_ms`, `timeout_ms`, `reason`) when activation fails.
+- **Stable `element_id` direct continuation & extended snapshot TTL**: `perform_secondary_action`, `click`, and `set_value` can resolve elements directly by stable `element_id` (`uia:<pid>:<runtimeId>`) without requiring an unexpired `snapshot_id`. Snapshot and screenshot TTLs are extended from 60s to 300s.
+- **Explicit in-batch observation binding**: `actions` batch steps now support `use_last_snapshot: true` and `use_last_screenshot: true` to bind to IDs produced by earlier `get_window_state`, `elements`, or `screenshot` steps in the same batch.
+- **Stale-frame marking & repaint on WGC fallback**: Screenshots now record `captured_at`. When WGC fails and falls back to `PrintWindow`, Win-Pilot triggers `RedrawWindow` first and marks fallback frames with `stale_frame: true` and `fallback_reason`.
+- **Window-scoped post-action observation & accurate input logs**: `observeAfterAction` now recognizes `hwnd` and `identity_key` targets (not just `app`) instead of falling back to full-screen capture; `press_key` reports full key chords (e.g. `Pressed ctrl+a`) with `key`/`modifiers`; background `click` populates `button` and `click_count`.
+- **Clearer remote-control conflict guidance**: Refusal messages now also point callers to the current-desktop UIA `background` read/invoke path.

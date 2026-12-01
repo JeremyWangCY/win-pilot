@@ -41,8 +41,12 @@ Seed; $script:payload.snapshot_id='old'
 Reject { Find-ElementByIndex -Hwnd 42 -Index 1 } stale_snapshot
 Seed
 Reject { Find-ElementByIndex -Hwnd 43 -Index 1 } stale_snapshot
-Seed; $script:observation.created=[DateTime]::UtcNow.AddMinutes(-2)
+Seed; $script:observation.created=[DateTime]::UtcNow.AddMinutes(-6)
 Reject { Find-ElementByIndex -Hwnd 42 -Index 1 } stale_snapshot
+# Stable element_id bypasses snapshot expiry and resolves directly from live cache
+$stableId = Get-StableElementId $el
+$script:payload=[pscustomobject]@{element_id=$stableId}
+if ((Resolve-TargetElement -Hwnd 42) -ne $el) { throw 'stable element_id should resolve even without snapshot_id' }
 Seed; $el.Current.Name='Different button'
 Reject { Find-ElementByIndex -Hwnd 42 -Index 1 } stale_snapshot
 Seed; $el.Current.BoundingRectangle.X=50
