@@ -243,6 +243,11 @@ sealed class DesktopWindow : Form
     readonly SemaphoreSlim startupGate=new(1,1);
     readonly System.Windows.Forms.Timer timer=new(){Interval=500};
     readonly System.Windows.Forms.Timer startupTimer=new(){Interval=25};
+    readonly bool remoteWatchdogDisabled=SessionWatchdog.IsRemoteWatchdogDisabled(Environment.GetEnvironmentVariable("WIN_PILOT_DISABLE_REMOTE_WATCHDOG"));
+    readonly int idleTimeoutSeconds=SessionWatchdog.ParseIdleTimeoutSeconds(Environment.GetEnvironmentVariable("WIN_PILOT_TASK_DESKTOP_IDLE_SEC"));
+    System.Threading.Timer? watchdogTimer;
+    int watchdogInFlight, shutdownGate, activeExecutions;
+    long lastActivityMs=Environment.TickCount64;
     RdpView? view; NamedPipeServerStream? pipe; StreamWriter? writer;
     Task? acceptWorkerTask,bootstrapTask;
     bool bootstrapCleanupConfirmed;
@@ -250,7 +255,9 @@ sealed class DesktopWindow : Form
     readonly TaskCompletionSource<bool> rdpConnected=new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly TaskCompletionSource<bool> startupMarkersReady=new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly TaskCompletionSource<bool> loginCompleted=new(TaskCreationOptions.RunContinuationsAsynchronously);
-    uint childSession=uint.MaxValue; HashSet<uint> sessionBaseline=new(); bool paused=true, takeover, awaitingHuman, closing, shutdownComplete, opening, connected, bootstrapStarted,workerAuthenticated,sessionInvalidated;
+    volatile uint childSession=uint.MaxValue; HashSet<uint> sessionBaseline=new(); bool paused=true, shutdownComplete, bootstrapStarted, workerAuthenticated, sessionInvalidated;
+    volatile bool takeover, awaitingHuman, closing, opening, connected;
+    void TouchActivity()=>Interlocked.Exchange(ref lastActivityMs,Environment.TickCount64);
     ProcessIdentity.Info? workerIdentity;
     string state="idle",lastError="";
     DateTime connectStarted,lastSessionWaitNotice;
@@ -351,8 +358,10 @@ sealed class DesktopWindow : Form
         Shown+=(_,_)=>{ UpdateState(); if(Program.Stdio)_=Task.Run(ReadCommands); };
         timer.Tick+=(_,_)=>Poll();timer.Start();
         startupTimer.Tick+=(_,_)=>{RefreshLiveSessions();PrepareStartupMarkers();};
+        if(!previewOnly&&(!remoteWatchdogDisabled||idleTimeoutSeconds>0))
+            watchdogTimer=new System.Threading.Timer(_=>WatchdogTick(),null,SessionWatchdog.WatchdogIntervalMs,SessionWatchdog.WatchdogIntervalMs);
         FormClosing+=(_,e)=>{if(!shutdownComplete){e.Cancel=true;_=Shutdown();}};
-        Disposed+=(_,_)=>{windowMenu.Dispose();windowHints.Dispose();};
+        Disposed+=(_,_)=>{watchdogTimer?.Dispose();watchdogTimer=null;windowMenu.Dispose();windowHints.Dispose();};
     }
     protected override bool ShowWithoutActivation=>previewOnly;
     protected override CreateParams CreateParams {
@@ -392,6 +401,7 @@ sealed class DesktopWindow : Form
     async Task ToggleControl()
     {
         if(closing||previewOnly||!connected)return;
+        TouchActivity();
         if(takeover){
             if(workerReady.Task.IsCompletedSuccessfully&&writer!=null)await Resume();
             else {takeover=false;UpdateState();}
@@ -666,7 +676,7 @@ sealed class DesktopWindow : Form
             security.AddAccessRule(new PipeAccessRule(user,PipeAccessRights.FullControl,System.Security.AccessControl.AccessControlType.Allow));
             pipe=NamedPipeServerStreamAcl.Create(pipeName,PipeDirection.InOut,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous,0,0,security);
             acceptWorkerTask=AcceptWorker();
-            view=new RdpView(){Dock=DockStyle.Fill};view.UserActivity=()=>lastManualInput=Environment.TickCount64;ConfigureManualInput(); ((System.ComponentModel.ISupportInitialize)view).BeginInit();canvas.Controls.Add(view);((System.ComponentModel.ISupportInitialize)view).EndInit();notice.Visible=false;view.BringToFront();view.CreateControl();
+            view=new RdpView(){Dock=DockStyle.Fill};view.UserActivity=()=>{lastManualInput=Environment.TickCount64;TouchActivity();};ConfigureManualInput(); ((System.ComponentModel.ISupportInitialize)view).BeginInit();canvas.Controls.Add(view);((System.ComponentModel.ISupportInitialize)view).EndInit();notice.Visible=false;view.BringToFront();view.CreateControl();
             // Match the child desktop to the user's own: same pixel size and same
             // scale factor. A 100% child session renders every window smaller than
             // the user's 125% desktop, which makes AI-driven UI work land on
@@ -766,6 +776,7 @@ sealed class DesktopWindow : Form
             startupCancellation.Token.ThrowIfCancellationRequested();
             if(closing||!connected||!LiveCached(sid)||File.Exists(Path.Combine(AppContext.BaseDirectory,"safety-hold.json")))throw new InvalidOperationException("任务窗口已停止，拒绝执行工具就绪。");
             if(!workerReady.TrySetResult(true))throw new InvalidOperationException("本次工具启动已经结束，拒绝迟到的就绪消息。");
+            TouchActivity();
             paused=false;takeover=false;state="ready";lastError="";UpdateState();
             StartupEvent("worker_ready",sid);
             while(!lifetime.IsCancellationRequested) {
@@ -817,7 +828,57 @@ sealed class DesktopWindow : Form
         var r=await SendWorker("resume");
         if(r["ok"]?.GetValue<bool>()!=true)return r;
         if(closing||version!=manualInputVersion||view?.HasHeldUserInput==true)return Program.Fail("task_desktop_control_changed","手动操作或控制状态已改变，未交还 AI。");
+        TouchActivity();
         paused=false;takeover=false;awaitingHuman=false;state="ready";lastError="";UpdateState();return Snapshot();
+    }
+    void WatchdogTick()
+    {
+        if(Interlocked.CompareExchange(ref watchdogInFlight,1,0)!=0)return;
+        try {
+            if(closing||shutdownComplete||previewOnly||lifetime.IsCancellationRequested||Volatile.Read(ref shutdownGate)!=0)return;
+            uint sid=childSession;
+            if(sid==uint.MaxValue||!connected)return;
+            if(!remoteWatchdogDisabled) {
+                try {
+                    var snapshot=SessionProbe.Snapshot();
+                    var decision=SessionWatchdog.EvaluateRemoteExposure(snapshot,sid);
+                    if(decision.ShouldYield) {
+                        MarshalAutoShutdown("remote_yield",decision.Reason,decision.Streamers,null);
+                        return;
+                    }
+                } catch { }
+            }
+            if(idleTimeoutSeconds>0) {
+                long nowMs=Environment.TickCount64;
+                long lastMs=Interlocked.Read(ref lastActivityMs);
+                if(SessionWatchdog.ShouldReclaimIdle(nowMs,lastMs,idleTimeoutSeconds,takeover,awaitingHuman,Volatile.Read(ref activeExecutions)>0,opening))
+                    MarshalAutoShutdown("idle_closed",null,null,SessionWatchdog.IdleSeconds(nowMs,lastMs));
+            }
+        } finally {
+            Interlocked.Exchange(ref watchdogInFlight,0);
+        }
+    }
+    void MarshalAutoShutdown(string eventName,string? reason,JsonArray? streamers,long? idleSeconds)
+    {
+        if(closing||shutdownComplete||IsDisposed||!IsHandleCreated||Volatile.Read(ref shutdownGate)!=0)return;
+        try {
+            BeginInvoke(new Action(async()=>{
+                if(closing||shutdownComplete||Volatile.Read(ref shutdownGate)!=0)return;
+                if(eventName=="idle_closed") {
+                    long nowMs=Environment.TickCount64;
+                    long lastMs=Interlocked.Read(ref lastActivityMs);
+                    if(!SessionWatchdog.ShouldReclaimIdle(nowMs,lastMs,idleTimeoutSeconds,takeover,awaitingHuman,Volatile.Read(ref activeExecutions)>0,opening))return;
+                    idleSeconds=SessionWatchdog.IdleSeconds(nowMs,lastMs);
+                }
+                if(Interlocked.CompareExchange(ref shutdownGate,1,0)!=0)return;
+                if(eventName=="remote_yield")
+                    Program.Emit(new{@event="remote_yield",instance_id=instance,reason=reason??"owned_session_exposed",streamers=streamers??new JsonArray()});
+                else if(eventName=="idle_closed")
+                    Program.Emit(new{@event="idle_closed",instance_id=instance,idle_seconds=idleSeconds??0});
+                await Shutdown(recoverable:true);
+            }));
+        }catch(ObjectDisposedException){}
+        catch(InvalidOperationException){}
     }
     async Task ReadCommands()
     {
@@ -832,6 +893,7 @@ sealed class DesktopWindow : Form
     async Task Dispatch(JsonObject message)
     {
         string id=message["id"]?.ToString()??"",command=message["command"]?.ToString()??"";JsonObject result;
+        if(command is not ("status" or "close"))TouchActivity();
         try {
             result=command switch {
                 "status"=>Snapshot(),"preview"=>Snapshot(),"open"=>await Open(false),"login"=>await Open(false,true),"prepare"=>await Open(true),"retry"=>await RetryWorker(),
@@ -859,14 +921,16 @@ sealed class DesktopWindow : Form
         if(File.Exists(Path.Combine(AppContext.BaseDirectory,"safety-hold.json")))return Program.Fail("task_desktop_safety_hold","独立桌面操作已被安全拦截。");
         if(!connected||(paused&&Native.Mutation(action)))return Program.Fail("task_desktop_paused","任务桌面已暂停或断开，未执行操作。");
         if(workerIdentity==null||workerIdentity.Session!=childSession||!LiveCached(childSession)||childSession==(uint)parentSession)return Program.Fail("task_desktop_session_changed","目标子会话已改变。");
+        TouchActivity();
+        Interlocked.Increment(ref activeExecutions);
         state="running";UpdateState();
         try{return await SendWorker("execute",request);}
-        finally{if(state=="running"){state="ready";UpdateState();}}
+        finally{Interlocked.Decrement(ref activeExecutions);TouchActivity();if(state=="running"){state="ready";UpdateState();}}
     }
-    Task<JsonObject> CloseCommand(){var result=Snapshot();startupCancellation.Cancel();paused=true;BeginInvoke(new Action(async()=>await Shutdown()));return Task.FromResult(result);}
+    Task<JsonObject> CloseCommand(){Interlocked.Exchange(ref shutdownGate,1);var result=Snapshot();startupCancellation.Cancel();paused=true;BeginInvoke(new Action(async()=>await Shutdown()));return Task.FromResult(result);}
     async Task Shutdown(bool recoverable=false)
     {
-        if(closing)return;closing=true;startupCancellation.Cancel();startupTimer.Stop();timer.Stop();paused=true;
+        if(closing)return;closing=true;Interlocked.Exchange(ref shutdownGate,1);watchdogTimer?.Dispose();watchdogTimer=null;startupCancellation.Cancel();startupTimer.Stop();timer.Stop();paused=true;
         await CancelWorker();if(writer!=null)try{await SendWorker("close").WaitAsync(TimeSpan.FromSeconds(1));}catch{}
         // End this control's connection before querying an initializing session:
         // WTS queries can otherwise wait for that same login to finish.

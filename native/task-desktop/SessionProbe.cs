@@ -183,7 +183,7 @@ static class SessionProbe
                 int? protocol=ClientProtocolType(info.SessionId);
                 int? state=ConnectState(info.SessionId);
                 bool isChild=child.HasValue&&child.Value==info.SessionId;
-                if(state==WTSActive&&protocol!=0&&!isChild)externalRemote=true;
+                if(state==WTSActive&&protocol.HasValue&&protocol.Value!=0&&!isChild)externalRemote=true;
                 if(state==WTSActive&&protocol==0&&!isChild)anyConsoleActive=true;
                 sessions.Add(new JsonObject {
                     ["session_id"]=info.SessionId,

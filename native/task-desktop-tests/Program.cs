@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO.Pipes;
+using System.Text.Json.Nodes;
 using WinPilotTaskDesktop;
 
 Check(ChildSessionQuery.IsKnown(false,uint.MaxValue,1168),"observed Windows empty-child result");
@@ -112,6 +113,115 @@ Check(helperRequests.Length==2,"one helper dispatch for each request");
 for(int i=0;i<helperRequests.Length;i++)Check(System.Text.Json.Nodes.JsonNode.Parse(helperRequests[i])!["id"]!.GetValue<int>()==i+1,"helper receives sequential Int32 IDs");
 try{await helperProtocol.Invoke(new(){["id"]="eof",["action"]="list_displays"});throw new Exception("must reject EOF");}catch(IOException){}
 Console.WriteLine("helper Int32/opaque ID mapping and EOF checks PASSED; mocked streams only");
+
+// SessionWatchdog remote-control auto-yield & idle auto-reclaim unit tests.
+{
+    static JsonObject HealthySnapshot(uint childSid = 5) => new() {
+        ["ok"] = true,
+        ["remote_active"] = false,
+        ["console_active"] = true,
+        ["child_session_present"] = true,
+        ["child_session_id"] = childSid,
+        ["child_sessions_enabled"] = true,
+        ["sessions"] = new JsonArray(
+            new JsonObject { ["session_id"] = 1, ["user"] = "me", ["state"] = 0, ["client_protocol_type"] = 0, ["child_session"] = false },
+            new JsonObject { ["session_id"] = (int)childSid, ["user"] = "me", ["state"] = 0, ["client_protocol_type"] = 2, ["child_session"] = true }
+        ),
+        ["remote_control_processes"] = new JsonArray(),
+        ["child_session_streamers"] = new JsonArray(),
+    };
+
+    // 1. GameViewerServer idle (udp=0, udp=1, non_https=0) must NOT trigger.
+    foreach (int idleUdp in new[] { 0, 1 }) {
+        var idleRow = new JsonObject { ["name"] = "GameViewerServer", ["process_id"] = 4242, ["session_id"] = 5, ["established"] = 5, ["non_https"] = 0, ["udp"] = idleUdp };
+        Check(!SessionWatchdog.IsStreamerAttached(idleRow), $"GameViewerServer idle udp={idleUdp} must not be treated as attached");
+        var snap = HealthySnapshot();
+        snap["child_session_streamers"] = new JsonArray(idleRow.DeepClone());
+        var decision = SessionWatchdog.EvaluateRemoteExposure(snap, 5);
+        Check(!decision.ShouldYield, $"idle GameViewerServer (udp={idleUdp}) must not trigger remote_yield");
+    }
+    // Case-insensitive match for idle GameViewerServer.
+    Check(!SessionWatchdog.IsStreamerAttached(new JsonObject { ["name"] = "gameviewerserver", ["process_id"] = 10, ["session_id"] = 5, ["established"] = 1, ["non_https"] = 0, ["udp"] = 1 }), "case-insensitive idle GameViewerServer must not trigger");
+
+    // 2. GameViewerServer attached (udp=2, non_https=1, or missing traffic counts) MUST trigger.
+    foreach (var attachedRow in new[] {
+        new JsonObject { ["name"] = "GameViewerServer", ["process_id"] = 4242, ["session_id"] = 5, ["established"] = 5, ["non_https"] = 0, ["udp"] = 2 },
+        new JsonObject { ["name"] = "gameviewerserver", ["process_id"] = 4243, ["session_id"] = 5, ["established"] = 2, ["non_https"] = 1, ["udp"] = 0 },
+        new JsonObject { ["name"] = "GameViewerServer", ["process_id"] = 4244, ["session_id"] = 5 },
+    }) {
+        Check(SessionWatchdog.IsStreamerAttached(attachedRow), "attached or unknown-traffic GameViewerServer must trigger");
+        var snap = HealthySnapshot();
+        snap["child_session_streamers"] = new JsonArray(attachedRow.DeepClone());
+        var decision = SessionWatchdog.EvaluateRemoteExposure(snap, 5);
+        Check(decision.ShouldYield && decision.Reason == "owned_session_exposed" && decision.Streamers.Count == 1, "attached GameViewerServer must yield with owned_session_exposed");
+    }
+
+    // 3. GameViewer tray client must NEVER trigger.
+    var trayRow = new JsonObject { ["name"] = "GameViewer", ["process_id"] = 4245, ["session_id"] = 5, ["established"] = 3, ["non_https"] = 3, ["udp"] = 4 };
+    Check(!SessionWatchdog.IsStreamerAttached(trayRow), "GameViewer tray client must never trigger");
+    {
+        var snap = HealthySnapshot();
+        snap["child_session_streamers"] = new JsonArray(trayRow.DeepClone());
+        Check(!SessionWatchdog.EvaluateRemoteExposure(snap, 5).ShouldYield, "GameViewer tray client alone must not trigger yield");
+    }
+
+    // 4. Unprofiled streamer inside child session triggers even with zero traffic.
+    {
+        var anydesk = new JsonObject { ["name"] = "AnyDesk", ["process_id"] = 700, ["session_id"] = 5, ["established"] = 0, ["non_https"] = 0, ["udp"] = 0 };
+        Check(SessionWatchdog.IsStreamerAttached(anydesk), "unprofiled streamer counts as attached");
+        var snap = HealthySnapshot();
+        snap["child_session_streamers"] = new JsonArray(anydesk.DeepClone());
+        var decision = SessionWatchdog.EvaluateRemoteExposure(snap, 5);
+        Check(decision.ShouldYield && decision.Streamers.Count == 1, "unprofiled streamer in child session must yield");
+    }
+
+    // 5. Unprofiled product on main session does NOT trigger; active profiled streamer on main session DOES trigger.
+    {
+        var snapQuiet = HealthySnapshot();
+        snapQuiet["remote_control_processes"] = new JsonArray(
+            new JsonObject { ["name"] = "GameViewerServer", ["process_id"] = 9, ["session_id"] = 1, ["established"] = 1, ["non_https"] = 0, ["udp"] = 0 },
+            new JsonObject { ["name"] = "TeamViewer", ["process_id"] = 8, ["session_id"] = 1 }
+        );
+        Check(!SessionWatchdog.EvaluateRemoteExposure(snapQuiet, 5).ShouldYield, "idle UU or unprofiled product on main session must not yield");
+
+        var snapServing = HealthySnapshot();
+        snapServing["remote_control_processes"] = new JsonArray(
+            new JsonObject { ["name"] = "GameViewerServer", ["process_id"] = 9, ["session_id"] = 1, ["established"] = 1, ["non_https"] = 0, ["udp"] = 3 }
+        );
+        var decision = SessionWatchdog.EvaluateRemoteExposure(snapServing, 5);
+        Check(decision.ShouldYield && decision.Streamers.Count == 1, "active GameViewerServer on main session must yield");
+    }
+
+    // 6. Active non-child remote WTS session triggers; healthy child loopback RDP alone does NOT.
+    {
+        Check(!SessionWatchdog.EvaluateRemoteExposure(HealthySnapshot(), 5).ShouldYield, "healthy child session alone must not yield");
+        var snapRdp = HealthySnapshot();
+        snapRdp["sessions"]!.AsArray().Add(new JsonObject { ["session_id"] = 2, ["user"] = "me", ["state"] = 0, ["client_protocol_type"] = 2, ["child_session"] = false });
+        var decision = SessionWatchdog.EvaluateRemoteExposure(snapRdp, 5);
+        Check(decision.ShouldYield && decision.Reason == "owned_session_exposed", "active non-child remote WTS session must yield");
+    }
+
+    // 7. Idle auto-reclaim predicate & env parsing.
+    Check(SessionWatchdog.ParseIdleTimeoutSeconds(null) == 300, "default idle timeout is 300s");
+    Check(SessionWatchdog.ParseIdleTimeoutSeconds("") == 300, "empty idle timeout falls back to 300s");
+    Check(SessionWatchdog.ParseIdleTimeoutSeconds("not-a-number") == 300, "invalid idle timeout falls back to 300s");
+    Check(SessionWatchdog.ParseIdleTimeoutSeconds("0") == 0, "0 disables idle timeout");
+    Check(SessionWatchdog.ParseIdleTimeoutSeconds("-10") == 0, "negative disables idle timeout");
+    Check(SessionWatchdog.ParseIdleTimeoutSeconds("120") == 120, "custom idle timeout parses");
+    Check(!SessionWatchdog.IsRemoteWatchdogDisabled(null) && !SessionWatchdog.IsRemoteWatchdogDisabled("0"), "watchdog enabled by default");
+    Check(SessionWatchdog.IsRemoteWatchdogDisabled("1") && SessionWatchdog.IsRemoteWatchdogDisabled("true"), "watchdog disable env parsed");
+
+    const long t0 = 1_000_000;
+    Check(!SessionWatchdog.ShouldReclaimIdle(t0 + 299_999, t0, 300, takeover: false, awaitingHuman: false, executing: false), "must not fire before timeout");
+    Check(SessionWatchdog.ShouldReclaimIdle(t0 + 300_000, t0, 300, takeover: false, awaitingHuman: false, executing: false), "must fire at timeout");
+    Check(!SessionWatchdog.ShouldReclaimIdle(t0 + 600_000, t0, 0, takeover: false, awaitingHuman: false, executing: false), "disabled timeout (0) must never fire");
+    Check(!SessionWatchdog.ShouldReclaimIdle(t0 + 600_000, t0, 300, takeover: true, awaitingHuman: false, executing: false), "must not fire during takeover");
+    Check(!SessionWatchdog.ShouldReclaimIdle(t0 + 600_000, t0, 300, takeover: false, awaitingHuman: true, executing: false), "must not fire while awaiting human");
+    Check(!SessionWatchdog.ShouldReclaimIdle(t0 + 600_000, t0, 300, takeover: false, awaitingHuman: false, executing: true), "must not fire while executing");
+    Check(!SessionWatchdog.ShouldReclaimIdle(t0 + 600_000, t0, 300, takeover: false, awaitingHuman: false, executing: false, opening: true), "must not fire while opening");
+    Check(SessionWatchdog.IdleSeconds(t0 + 305_900, t0) == 305, "idle seconds calculation");
+    Console.WriteLine("SessionWatchdog remote-yield and idle-reclaim unit tests PASSED");
+}
 
 // Opt-in protocol integration: only the read-only display health request.
 // Never launches a desktop/session or sends mouse/keyboard input.
