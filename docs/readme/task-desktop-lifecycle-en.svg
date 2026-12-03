@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="216" viewBox="0 0 1200 216"
+     role="img" aria-labelledby="title desc">
+  <title id="title">Task Desktop Lifecycle</title>
+  <desc id="desc">Four-step visual flow: View Only, Take Over, Hand Back, and ~1s Remote Yield.</desc>
+
+  <defs>
+    <marker id="stage-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#9C9A92"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="1198" height="214" rx="22" fill="#FAF9F6" stroke="#E7E5DE" stroke-width="2"/>
+
+  <!-- 1: View Only -->
+  <g transform="translate(48 28)">
+    <rect width="244" height="160" rx="16" fill="#FFFFFF" stroke="#E7E5DE" stroke-width="1.5"/>
+    <circle cx="122" cy="54" r="24" fill="#EEF3FF"/>
+    <path d="M107 54 C112 45 132 45 137 54 C132 63 112 63 107 54 Z" fill="none" stroke="#3B6EF6" stroke-width="2.2"/>
+    <circle cx="122" cy="54" r="4.5" fill="#3B6EF6"/>
+    <text x="122" y="108" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="21" font-weight="700" fill="#1C1B18">View Only</text>
+    <rect x="76" y="122" width="92" height="24" rx="7" fill="#F2F1EC"/>
+    <text x="122" y="139" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="600" fill="#6B675E">Locked</text>
+  </g>
+
+  <path d="M298 108 H328" fill="none" stroke="#9C9A92" stroke-width="2.2" marker-end="url(#stage-arrow)"/>
+
+  <!-- 2: Take Over -->
+  <g transform="translate(336 28)">
+    <rect width="244" height="160" rx="16" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.8"/>
+    <circle cx="122" cy="54" r="24" fill="#FFFBEB"/>
+    <path d="M115 42 L115 65 L121 59 L125 67 L130 65 L126 57 L134 57 Z" fill="#D97706"/>
+    <text x="122" y="108" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="21" font-weight="700" fill="#1C1B18">Take Over</text>
+    <rect x="72" y="122" width="100" height="24" rx="7" fill="#FFFBEB"/>
+    <text x="122" y="139" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#B45309">No timer</text>
+  </g>
+
+  <path d="M586 108 H616" fill="none" stroke="#9C9A92" stroke-width="2.2" marker-end="url(#stage-arrow)"/>
+
+  <!-- 3: Hand Back -->
+  <g transform="translate(624 28)">
+    <rect width="244" height="160" rx="16" fill="#FFFFFF" stroke="#E7E5DE" stroke-width="1.5"/>
+    <circle cx="122" cy="54" r="24" fill="#F0FDF4"/>
+    <path d="M111 55 L119 63 L134 46" fill="none" stroke="#15803D" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="122" y="108" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="21" font-weight="700" fill="#1C1B18">Hand Back</text>
+    <rect x="64" y="122" width="116" height="24" rx="7" fill="#F0FDF4"/>
+    <text x="122" y="139" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#15803D">Only return</text>
+  </g>
+
+  <path d="M874 108 H904" fill="none" stroke="#9C9A92" stroke-width="2.2" marker-end="url(#stage-arrow)"/>
+
+  <!-- 4: Auto Yield -->
+  <g transform="translate(912 28)">
+    <rect width="240" height="160" rx="16" fill="#FFFFFF" stroke="#E7E5DE" stroke-width="1.5"/>
+    <circle cx="120" cy="54" r="24" fill="#EEF3FF"/>
+    <path d="M120 41 L132 46 V55 C132 62 126 67 120 69 C114 67 108 62 108 55 V46 Z" fill="none" stroke="#3B6EF6" stroke-width="2.2" stroke-linejoin="round"/>
+    <text x="120" y="108" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="21" font-weight="700" fill="#1C1B18">Auto Yield</text>
+    <rect x="56" y="122" width="128" height="24" rx="7" fill="#EEF3FF"/>
+    <text x="120" y="139" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#3B6EF6">~1s · 5m idle</text>
+  </g>
+</svg>

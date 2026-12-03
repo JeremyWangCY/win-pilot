@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="340" viewBox="0 0 1200 340"
+     role="img" aria-labelledby="title desc">
+  <title id="title">Win-Pilot v0.6.10 — 后台优先的 Windows AI 操控运行时</title>
+  <desc id="desc">主视觉图展示 Win-Pilot 图标、标题、一句话定位，以及极简无标题栏 Warm Studio 独立任务桌面小窗与显式接管按钮。</desc>
+
+  <defs>
+    <linearGradient id="wp-tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1C2333"/>
+      <stop offset="100%" stop-color="#0A0D14"/>
+    </linearGradient>
+    <linearGradient id="wp-pointer" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#8FB0FF"/>
+      <stop offset="100%" stop-color="#3B6EF6"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="1" y="1" width="1198" height="338" rx="24" fill="#FAF9F6" stroke="#E7E5DE" stroke-width="2"/>
+
+  <!-- Left: Icon, Title, Single Tagline -->
+  <g transform="translate(56 48)">
+    <g transform="scale(0.125)">
+      <rect width="512" height="512" rx="112" fill="url(#wp-tile)"/>
+      <rect x="6" y="6" width="500" height="500" rx="106" fill="none" stroke="#FFFFFF" stroke-opacity="0.1" stroke-width="4"/>
+      <rect x="92" y="104" width="292" height="248" rx="40" fill="none" stroke="#FFFFFF" stroke-width="28"/>
+      <path d="M92 178 H384" stroke="#FFFFFF" stroke-width="22"/>
+      <circle cx="140" cy="141" r="11" fill="#FFFFFF"/>
+      <circle cx="176" cy="141" r="11" fill="#FFFFFF" fill-opacity="0.55"/>
+      <circle cx="212" cy="141" r="11" fill="#FFFFFF" fill-opacity="0.3"/>
+      <path d="M276 236 L276 424 L322 380 L354 450 L398 430 L366 362 L430 362 Z"
+            fill="url(#wp-pointer)" stroke="#0A0D14" stroke-width="26" stroke-linejoin="round" paint-order="stroke"/>
+    </g>
+
+    <rect x="82" y="16" width="88" height="32" rx="9" fill="#EEF3FF" stroke="#C7D7FE" stroke-width="1.2"/>
+    <text x="126" y="38" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="700" fill="#3B6EF6">v0.6.10</text>
+
+    <text x="0" y="140" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="64" font-weight="800" letter-spacing="-1.6" fill="#1C1B18">Win-Pilot</text>
+    <text x="0" y="186" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="22" font-weight="500" fill="#57534B">后台优先的 Windows AI 操控运行时</text>
+
+    <!-- Quiet single-word surface pills -->
+    <g transform="translate(0 214)">
+      <rect x="0" y="0" width="90" height="32" rx="8" fill="#FFFFFF" stroke="#E7E5DE" stroke-width="1.3"/>
+      <text x="45" y="21" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="600" fill="#57534B">Plugin</text>
+      <rect x="102" y="0" width="72" height="32" rx="8" fill="#FFFFFF" stroke="#E7E5DE" stroke-width="1.3"/>
+      <text x="138" y="21" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="600" fill="#57534B">MCP</text>
+      <rect x="186" y="0" width="72" height="32" rx="8" fill="#FFFFFF" stroke="#E7E5DE" stroke-width="1.3"/>
+      <text x="222" y="21" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="600" fill="#57534B">CLI</text>
+      <rect x="270" y="0" width="72" height="32" rx="8" fill="#FFFFFF" stroke="#E7E5DE" stroke-width="1.3"/>
+      <text x="306" y="21" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="600" fill="#57534B">DSH</text>
+    </g>
+  </g>
+
+  <!-- Right: Clean Visual Task Desktop Mockup (No text walls) -->
+  <g id="task-desktop-visual">
+    <rect x="608" y="28" width="548" height="284" rx="20" fill="#F2F1EC" stroke="#E7E5DE" stroke-width="1.5"/>
+
+    <rect x="636" y="58" width="496" height="232" rx="16" fill="#1C1B18" fill-opacity="0.06"/>
+    <rect x="634" y="52" width="496" height="232" rx="16" fill="#FFFFFF" stroke="#E7E5DE" stroke-width="1.5"/>
+
+    <!-- Minimal toolbar -->
+    <circle cx="658" cy="76" r="6" fill="#3B6EF6"/>
+    <text x="674" y="82" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="17" font-weight="700" fill="#1C1B18">独立任务桌面</text>
+
+    <!-- Single explicit Take over pill -->
+    <rect x="970" y="60" width="84" height="32" rx="9" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.4"/>
+    <circle cx="988" cy="76" r="4" fill="#D97706"/>
+    <text x="1002" y="82" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="700" fill="#B45309">接管</text>
+
+    <!-- Expand & Close icons -->
+    <rect x="1070" y="68" width="16" height="16" rx="3.5" fill="none" stroke="#6B675E" stroke-width="1.6"/>
+    <path d="M1102 69 L1114 81 M1114 69 L1102 81" stroke="#6B675E" stroke-width="1.8" stroke-linecap="round"/>
+    <line x1="635" y1="100" x2="1129" y2="100" stroke="#F0EFEA" stroke-width="1.5"/>
+
+    <!-- Abstract UI canvas inside the Task Desktop -->
+    <rect x="650" y="114" width="464" height="154" rx="11" fill="#FAF9F6" stroke="#E7E5DE" stroke-width="1.2"/>
+
+    <rect x="664" y="128" width="104" height="126" rx="8" fill="#F2F1EC"/>
+    <rect x="676" y="142" width="64" height="10" rx="5" fill="#D6D3C8"/>
+    <rect x="676" y="164" width="80" height="22" rx="6" fill="#DBEAFE"/>
+    <rect x="684" y="171" width="48" height="8" rx="4" fill="#3B6EF6"/>
+    <rect x="676" y="198" width="72" height="10" rx="5" fill="#E2E0D8"/>
+    <rect x="676" y="220" width="56" height="10" rx="5" fill="#E2E0D8"/>
+
+    <rect x="782" y="128" width="318" height="58" rx="9" fill="#FFFFFF" stroke="#E7E5DE" stroke-width="1.2"/>
+    <rect x="798" y="144" width="132" height="10" rx="5" fill="#1C1B18" fill-opacity="0.16"/>
+    <rect x="798" y="164" width="220" height="8" rx="4" fill="#1C1B18" fill-opacity="0.08"/>
+
+    <rect x="782" y="198" width="184" height="56" rx="9" fill="#FFFFFF" stroke="#E7E5DE" stroke-width="1.2"/>
+    <rect x="798" y="214" width="96" height="10" rx="5" fill="#1C1B18" fill-opacity="0.14"/>
+    <rect x="798" y="232" width="136" height="8" rx="4" fill="#1C1B18" fill-opacity="0.08"/>
+
+    <rect x="978" y="206" width="118" height="40" rx="10" fill="#3B6EF6"/>
+    <rect x="1008" y="222" width="58" height="8" rx="4" fill="#FFFFFF" fill-opacity="0.9"/>
+
+    <path d="M1060 226 L1060 268 L1071 257 L1079 272 L1088 268 L1080 253 L1095 253 Z"
+          fill="#14171F" stroke="#FFFFFF" stroke-width="3" stroke-linejoin="round" paint-order="stroke"/>
+  </g>
+</svg>

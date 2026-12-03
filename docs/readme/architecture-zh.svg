@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="272" viewBox="0 0 1200 272"
+     role="img" aria-labelledby="title desc">
+  <title id="title">Win-Pilot 三通道架构</title>
+  <desc id="desc">极简架构图：DSH、插件/MCP 与 JSON CLI 共用单一 Win-Pilot 运行时，统一调度当前桌面、独立任务桌面与隔离浏览器。</desc>
+
+  <defs>
+    <marker id="arrow-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#9C9A92"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#3B6EF6"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="1198" height="270" rx="22" fill="#FAF9F6" stroke="#E7E5DE" stroke-width="2"/>
+
+  <!-- Left: Hosts -->
+  <g id="hosts">
+    <rect x="56" y="34" width="276" height="58" rx="14" fill="#FFFFFF" stroke="#E7E5DE" stroke-width="1.5"/>
+    <rect x="74" y="49" width="28" height="28" rx="7" fill="#EEF3FF"/>
+    <rect x="81" y="56" width="14" height="14" rx="3" fill="none" stroke="#3B6EF6" stroke-width="2"/>
+    <text x="116" y="69" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" font-weight="700" fill="#1C1B18">DSH 原生集成</text>
+
+    <rect x="56" y="107" width="276" height="58" rx="14" fill="#FFFFFF" stroke="#E7E5DE" stroke-width="1.5"/>
+    <rect x="74" y="122" width="28" height="28" rx="7" fill="#F2F1EC"/>
+    <circle cx="88" cy="136" r="6" fill="none" stroke="#57534B" stroke-width="2"/>
+    <text x="116" y="142" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" font-weight="700" fill="#1C1B18">插件 · MCP</text>
+
+    <rect x="56" y="180" width="276" height="58" rx="14" fill="#FFFFFF" stroke="#E7E5DE" stroke-width="1.5"/>
+    <rect x="74" y="195" width="28" height="28" rx="7" fill="#F2F1EC"/>
+    <path d="M82 204 L88 209 L82 214 M90 214 H95" fill="none" stroke="#57534B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="116" y="215" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="700" fill="#1C1B18">JSON CLI</text>
+  </g>
+
+  <!-- Connectors: Hosts -> Core -->
+  <g fill="none" stroke="#9C9A92" stroke-width="2">
+    <path d="M332 63 H386 V136 H442" marker-end="url(#arrow-muted)"/>
+    <path d="M332 136 H442" marker-end="url(#arrow-muted)"/>
+    <path d="M332 209 H386 V136"/>
+  </g>
+
+  <!-- Center: Single Deep Runtime -->
+  <g id="core">
+    <rect x="448" y="42" width="304" height="188" rx="20" fill="#14171F" stroke="#262C3D" stroke-width="1.5"/>
+    <rect x="576" y="64" width="48" height="48" rx="12" fill="#1F2937" stroke="#3B6EF6" stroke-width="1.8"/>
+    <rect x="587" y="75" width="26" height="20" rx="4" fill="none" stroke="#FFFFFF" stroke-width="2.2"/>
+    <path d="M587 82 H613" stroke="#FFFFFF" stroke-width="1.8"/>
+    <circle cx="608" cy="100" r="4.5" fill="#3B6EF6"/>
+    <text x="600" y="150" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="26" font-weight="800" fill="#FFFFFF">Win-Pilot</text>
+    <rect x="536" y="168" width="128" height="30" rx="9" fill="#1E3A5F" stroke="#3B6EF6" stroke-width="1.2"/>
+    <text x="600" y="189" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="700" fill="#93C5FD">computer</text>
+  </g>
+
+  <!-- Connectors: Core -> Channels -->
+  <g fill="none" stroke="#3B6EF6" stroke-width="2.2">
+    <path d="M752 136 H814 V63 H862" marker-end="url(#arrow-blue)"/>
+    <path d="M752 136 H862" marker-end="url(#arrow-blue)"/>
+    <path d="M814 136 V209 H862" marker-end="url(#arrow-blue)"/>
+  </g>
+
+  <!-- Right: 3 Execution Channels -->
+  <g id="channels">
+    <rect x="868" y="34" width="276" height="58" rx="14" fill="#FFFFFF" stroke="#3B6EF6" stroke-width="1.5"/>
+    <rect x="886" y="49" width="28" height="28" rx="7" fill="#EEF3FF"/>
+    <rect x="892" y="55" width="16" height="12" rx="2" fill="none" stroke="#3B6EF6" stroke-width="1.8"/>
+    <path d="M896 71 H904" stroke="#3B6EF6" stroke-width="1.8" stroke-linecap="round"/>
+    <text x="926" y="69" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" font-weight="700" fill="#1C1B18">当前桌面</text>
+    <circle cx="1122" cy="63" r="5" fill="#3B6EF6"/>
+
+    <rect x="868" y="107" width="276" height="58" rx="14" fill="#FFFFFF" stroke="#E7E5DE" stroke-width="1.5"/>
+    <rect x="886" y="122" width="28" height="28" rx="7" fill="#FFFBEB"/>
+    <rect x="892" y="128" width="16" height="14" rx="3" fill="none" stroke="#D97706" stroke-width="1.8"/>
+    <path d="M900 128 V142" stroke="#D97706" stroke-width="1.6"/>
+    <text x="926" y="142" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" font-weight="700" fill="#1C1B18">独立任务桌面</text>
+    <circle cx="1122" cy="136" r="5" fill="#D97706"/>
+
+    <rect x="868" y="180" width="276" height="58" rx="14" fill="#FFFFFF" stroke="#E7E5DE" stroke-width="1.5"/>
+    <rect x="886" y="195" width="28" height="28" rx="7" fill="#F2F1EC"/>
+    <circle cx="900" cy="209" r="7" fill="none" stroke="#6B675E" stroke-width="1.8"/>
+    <path d="M893 209 H907" stroke="#6B675E" stroke-width="1.5"/>
+    <text x="926" y="215" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" font-weight="700" fill="#1C1B18">隔离浏览器</text>
+    <circle cx="1122" cy="209" r="5" fill="#9C9A92"/>
+  </g>
+</svg>

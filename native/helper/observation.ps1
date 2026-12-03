@@ -533,6 +533,14 @@ function Get-StableElementId {
 function Get-AccessibilitySummary {
   param($Item)
   if ($null -eq $Item) { return $null }
+  $availStr = ''
+  if ($Item -is [System.Collections.IDictionary]) {
+    if ($Item.Contains('available_actions') -and $null -ne $Item['available_actions']) {
+      $availStr = (@($Item['available_actions']) -join ',')
+    }
+  } elseif ($null -ne $Item.PSObject.Properties['available_actions'] -and $null -ne $Item.available_actions) {
+    $availStr = (@($Item.available_actions) -join ',')
+  }
   return [ordered]@{
     element_id = [string]$Item.element_id
     index = [int]$Item.index
@@ -545,6 +553,7 @@ function Get-AccessibilitySummary {
     offscreen = [bool]$Item.offscreen
     invokable = [bool]$Item.invokable
     selected = [bool]$Item.selected
+    available_actions = $availStr
     native_window_handle = [int64]$Item.native_window_handle
     rect = ('{0},{1},{2},{3}' -f [int]$Item.rect.x, [int]$Item.rect.y, [int]$Item.rect.width, [int]$Item.rect.height)
   }
@@ -580,7 +589,7 @@ function Get-AccessibilityDelta {
         continue
       }
       $fields = New-Object System.Collections.Generic.List[string]
-      foreach ($field in @('index','actionable','role','name','value','automation_id','enabled','offscreen','invokable','selected','native_window_handle','rect')) {
+      foreach ($field in @('index','actionable','role','name','value','automation_id','enabled','offscreen','invokable','selected','available_actions','native_window_handle','rect')) {
         if ([string]$now[$field] -cne [string]$before[$field]) { $fields.Add($field) }
       }
       if ($fields.Count -gt 0) {
@@ -622,94 +631,222 @@ function Get-AccessibilityDelta {
   }
 }
 
+function Get-ElementAvailableActions {
+  param(
+    [bool]$Invoke = $false,
+    [bool]$SetValue = $false,
+    [bool]$Select = $false,
+    [bool]$Toggle = $false,
+    [bool]$ExpandCollapse = $false,
+    [bool]$Scroll = $false
+  )
+  $actions = New-Object System.Collections.Generic.List[string]
+  if ($Invoke) { $actions.Add('invoke') }
+  if ($SetValue) { $actions.Add('set_value') }
+  if ($Select) { $actions.Add('select') }
+  if ($Toggle) { $actions.Add('toggle') }
+  if ($ExpandCollapse) { $actions.Add('expand'); $actions.Add('collapse') }
+  if ($Scroll) { $actions.Add('scroll') }
+  return ,$actions.ToArray()
+}
+
+function Get-WindowClassName {
+  param([IntPtr]$Hwnd)
+  if ($Hwnd -eq [IntPtr]::Zero) { return '' }
+  try {
+    return [string][DshWin32]::GetWindowClassName($Hwnd)
+  } catch { }
+  try {
+    $sb = New-Object System.Text.StringBuilder(256)
+    $len = [DshWin32]::GetClassName($Hwnd, $sb, $sb.Capacity)
+    if ($len -gt 0) { return $sb.ToString(0, $len) }
+  } catch { }
+  return ''
+}
+
+function Test-ChromiumAnonymousWrapper {
+  param(
+    [string]$WindowClassName,
+    [string]$Role,
+    [string]$Name,
+    [string]$AutomationId,
+    [string]$Value,
+    [string[]]$AvailableActions = @()
+  )
+  if ($WindowClassName -cne 'Chrome_WidgetWin_1') { return $false }
+  if ($Role -notin @('ControlType.Group', 'ControlType.Custom', 'ControlType.Pane')) { return $false }
+  if (-not [string]::IsNullOrEmpty($Name)) { return $false }
+  if (-not [string]::IsNullOrEmpty($AutomationId)) { return $false }
+  if (-not [string]::IsNullOrEmpty($Value)) { return $false }
+  if ($null -ne $AvailableActions -and @($AvailableActions).Count -gt 0) { return $false }
+  return $true
+}
+
+function Test-SkeletonElement {
+  param(
+    [string]$Role,
+    [string]$Name,
+    [string]$AutomationId,
+    [string]$Value,
+    [string[]]$AvailableActions = @()
+  )
+  if ($null -ne $AvailableActions -and @($AvailableActions).Count -gt 0) { return $true }
+  $structuralRoles = @(
+    'ControlType.Window', 'ControlType.Document', 'ControlType.ToolBar',
+    'ControlType.MenuBar', 'ControlType.Menu', 'ControlType.Tab',
+    'ControlType.TabItem', 'ControlType.List', 'ControlType.Tree',
+    'ControlType.Table', 'ControlType.DataGrid', 'ControlType.Header',
+    'ControlType.StatusBar', 'ControlType.TitleBar'
+  )
+  if ($Role -in $structuralRoles) { return $true }
+  $containerRoles = @('ControlType.Pane', 'ControlType.Group', 'ControlType.Custom')
+  if ($Role -in $containerRoles) {
+    return (-not [string]::IsNullOrEmpty($Name)) -or (-not [string]::IsNullOrEmpty($AutomationId)) -or (-not [string]::IsNullOrEmpty($Value))
+  }
+  $interactiveRoles = @(
+    'ControlType.Button', 'ControlType.Edit', 'ControlType.CheckBox',
+    'ControlType.RadioButton', 'ControlType.ComboBox', 'ControlType.Hyperlink',
+    'ControlType.MenuItem', 'ControlType.SplitButton', 'ControlType.Slider'
+  )
+  if ($Role -in $interactiveRoles) { return $true }
+  return $false
+}
+
+function Get-SubtreeElements {
+  param($Root, [int]$MaxDepth = 0, [int]$Limit = $script:MAX_ELEMENTS)
+  if ($MaxDepth -gt 0) {
+    # Explorer-backed common dialogs can expose the entire Shell namespace as
+    # descendants. Walk only a few ControlView levels so filename, location,
+    # and action controls stay available without enumerating the filesystem.
+    # Skeleton mode also uses a shallow breadth-first walk so structural
+    # landmarks and top-level controls are discovered without walking deep trees.
+    $children = New-Object System.Collections.Generic.List[object]
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $queue = New-Object System.Collections.Generic.Queue[object]
+    $queue.Enqueue([PSCustomObject]@{ element = $Root; depth = 0 })
+    while ($queue.Count -gt 0 -and $children.Count -lt $Limit) {
+      $entry = $queue.Dequeue()
+      if ([int]$entry.depth -ge $MaxDepth) { continue }
+      $child = $walker.GetFirstChild($entry.element)
+      while ($null -ne $child -and $children.Count -lt $Limit) {
+        $children.Add($child)
+        $queue.Enqueue([PSCustomObject]@{ element = $child; depth = ([int]$entry.depth + 1) })
+        $child = $walker.GetNextSibling($child)
+      }
+    }
+    return ,$children
+  }
+  return ,($Root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition))
+}
+
 function Format-AccessibilityTree {
-  param($Tree, $Delta)
+  param($Tree, $Delta, [switch]$IncludeElementId)
   if ($Delta.format -eq 'hidden') { return '' }
   if ($Delta.format -eq 'no_change') { return 'No accessibility changes.' }
   $lines = New-Object System.Collections.Generic.List[string]
   if ($Delta.format -eq 'full') {
-    foreach ($item in $Tree) { $lines.Add((Format-AccessibilityItem $item)) }
+    foreach ($item in $Tree) { $lines.Add((Format-AccessibilityItem $item -IncludeElementId:$IncludeElementId)) }
   } else {
-    foreach ($item in $Delta.removed) { $lines.Add('- ' + (Format-AccessibilityItem $item)) }
-    foreach ($item in $Delta.added) { $lines.Add('+ ' + (Format-AccessibilityItem $item)) }
-    foreach ($change in $Delta.changed) { $lines.Add('~ ' + (Format-AccessibilityItem $change.element)) }
+    foreach ($item in $Delta.removed) { $lines.Add('- ' + (Format-AccessibilityItem $item -IncludeElementId:$IncludeElementId)) }
+    foreach ($item in $Delta.added) { $lines.Add('+ ' + (Format-AccessibilityItem $item -IncludeElementId:$IncludeElementId)) }
+    foreach ($change in $Delta.changed) { $lines.Add('~ ' + (Format-AccessibilityItem $change.element -IncludeElementId:$IncludeElementId)) }
   }
   return ($lines -join "`n")
 }
 
 function Format-AccessibilityItem {
-  param($Item)
+  param($Item, [switch]$IncludeElementId)
   $line = "[$($Item.index)] $($Item.role): $($Item.name)"
   if ($Item.value) { $line += " = $($Item.value)" }
-  if ($Item.Contains('actionable') -and -not $Item.actionable) { $line += ' [ambiguous identity; not actionable]' }
+  $avail = $null
+  if ($Item -is [System.Collections.IDictionary]) {
+    if ($Item.Contains('available_actions')) { $avail = $Item['available_actions'] }
+  } elseif ($null -ne $Item.PSObject.Properties['available_actions']) {
+    $avail = $Item.available_actions
+  }
+  $availList = @($avail | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+  if ($availList.Count -gt 0) { $line += ' (' + ($availList -join ', ') + ')' }
+  if ($IncludeElementId) {
+    $eid = ''
+    if ($Item -is [System.Collections.IDictionary]) {
+      if ($Item.Contains('element_id')) { $eid = [string]$Item['element_id'] }
+    } elseif ($null -ne $Item.PSObject.Properties['element_id']) {
+      $eid = [string]$Item.element_id
+    }
+    if ($eid) { $line += " [id=$eid]" }
+  }
+  $notActionable = $false
+  if ($Item -is [System.Collections.IDictionary]) {
+    if ($Item.Contains('actionable') -and -not $Item['actionable']) { $notActionable = $true }
+  } elseif ($null -ne $Item.PSObject.Properties['actionable'] -and -not $Item.actionable) {
+    $notActionable = $true
+  }
+  if ($notActionable) { $line += ' [ambiguous identity; not actionable]' }
   return $line
 }
 
 function Get-AccessibilityTree {
-  param([IntPtr]$Hwnd, [int]$MaxElements = $script:MAX_ELEMENTS, $WinRect = $null, [int]$MaxDepth = 0)
+  param(
+    [IntPtr]$Hwnd,
+    [int]$MaxElements = $script:MAX_ELEMENTS,
+    $WinRect = $null,
+    [int]$MaxDepth = 0,
+    [switch]$Skeleton,
+    [string]$RootElementId = '',
+    $RootElement = $null
+  )
+  if ($MaxElements -le 0) { $MaxElements = 2000 }
+  $aeRoot = $null
+  if ($null -ne $RootElement) {
+    $aeRoot = $RootElement
+  } elseif (-not [string]::IsNullOrWhiteSpace($RootElementId)) {
+    $aeRoot = Find-ElementByStableId -Hwnd $Hwnd -ElementId $RootElementId
+  } else {
+    $aeRoot = [System.Windows.Automation.AutomationElement]::FromHandle($Hwnd)
+  }
+  if ($null -eq $aeRoot) {
+    throw "element_not_found: could not access UIA root for hwnd $($Hwnd.ToInt64())"
+  }
   $script:cachedTreeHwnd = $Hwnd
   $script:cachedElements = @{}
   $script:cachedIdentities = @{}
+  $script:lastWrappersSkipped = 0
   $windowIndexKey = ('{0}:{1}' -f $Hwnd.ToInt64(), (Get-WindowObservationFingerprint $Hwnd))
   $seenIds = @{}
   $windowCapabilityMap = @{}
   if ($null -eq $WinRect -and $Hwnd -ne [IntPtr]::Zero) {
     try { $WinRect = [DshWin32]::GetRect($Hwnd) } catch { }
   }
-  $aeRoot = [System.Windows.Automation.AutomationElement]::FromHandle($Hwnd)
-  if ($MaxDepth -gt 0) {
-    # Explorer-backed common dialogs can expose the entire Shell namespace as
-    # descendants. Walk only a few ControlView levels so filename, location,
-    # and action controls stay available without enumerating the filesystem.
-    $children = New-Object System.Collections.Generic.List[System.Windows.Automation.AutomationElement]
-    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-    $queue = New-Object System.Collections.Generic.Queue[object]
-    $queue.Enqueue([PSCustomObject]@{ element = $aeRoot; depth = 0 })
-    while ($queue.Count -gt 0 -and $children.Count -lt $MaxElements) {
-      $entry = $queue.Dequeue()
-      if ([int]$entry.depth -ge $MaxDepth) { continue }
-      $child = $walker.GetFirstChild($entry.element)
-      while ($null -ne $child -and $children.Count -lt $MaxElements) {
-        $children.Add($child)
-        $queue.Enqueue([PSCustomObject]@{ element = $child; depth = ([int]$entry.depth + 1) })
-        $child = $walker.GetNextSibling($child)
-      }
-    }
-  } else {
-    $children = $aeRoot.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+  $effectiveMaxDepth = $MaxDepth
+  if ($Skeleton) {
+    if ($effectiveMaxDepth -le 0 -or $effectiveMaxDepth -gt 4) { $effectiveMaxDepth = 4 }
   }
+  $collectLimit = if ($effectiveMaxDepth -gt 0) { [Math]::Min([Math]::Max($MaxElements * 4, 2000), 8000) } else { $MaxElements }
+  $children = Get-SubtreeElements -Root $aeRoot -MaxDepth $effectiveMaxDepth -Limit $collectLimit
+  if ($null -eq $children) { $children = @() }
   $out = New-Object System.Collections.Generic.List[object]
-  $count = 0
+  $seq = 0
+  $wrappersSkipped = 0
+  $windowClassName = Get-WindowClassName -Hwnd $Hwnd
   foreach ($el in $children) {
-    if ($count -ge $MaxElements) { break }
-    $count++
-    $elementIdentity = Get-ElementIdentity $el
-    $stableId = Get-StableElementId $el
+    if ($out.Count -ge $MaxElements) { break }
+    $seq++
     $cur = $el.Current
     $rect = $cur.BoundingRectangle
-    $name = $cur.Name
-    $autoId = $cur.AutomationId
+    $name = if ($null -ne $cur.Name) { [string]$cur.Name } else { '' }
+    $autoId = if ($null -ne $cur.AutomationId) { [string]$cur.AutomationId } else { '' }
+    $role = [string]$cur.ControlType.ProgrammaticName
     $value = ''
     $vp = $null
+    $canSetValue = $false
     if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) {
       try { $value = $vp.Current.Value } catch { }
+      if ($null -eq $value) { $value = '' }
+      $isReadOnly = $false
+      try { $isReadOnly = [bool]$vp.Current.IsReadOnly } catch { $isReadOnly = $false }
+      $canSetValue = -not $isReadOnly
     }
     if (($name -eq '') -and ($autoId -eq '') -and ($value -eq '') -and ($rect.Width -le 0 -or $rect.Height -le 0)) { continue }
-    $index = Get-StableElementIndex -WindowKey $windowIndexKey -ElementId $stableId
-    $ambiguous = $seenIds.ContainsKey($stableId)
-    if ($ambiguous) {
-      # Duplicate provider IDs/fingerprints cannot identify an action target.
-      # Never silently overwrite the first entry or relocate an old index.
-      $prior = $seenIds[$stableId]
-      $prior.actionable = $false
-      $script:cachedElements.Remove([int]$prior.index)
-      $script:cachedIdentities.Remove([int]$prior.index)
-      $stableId += ':ambiguous:' + $count
-      $index = Get-StableElementIndex -WindowKey $windowIndexKey -ElementId $stableId
-    } else {
-      $script:cachedElements[$index] = $el
-      $script:cachedIdentities[$index] = $elementIdentity
-    }
     $invoke = $false
     $ip = $null
     if ($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$ip)) { $invoke = $true }
@@ -730,6 +867,31 @@ function Get-AccessibilityTree {
     if ($el.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$textPattern)) { $textPatternSupported = $true }
     $expandCollapse = $false; $expandCollapsePattern = $null
     if ($el.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$expandCollapsePattern)) { $expandCollapse = $true }
+    $availableActions = Get-ElementAvailableActions -Invoke $invoke -SetValue $canSetValue -Select $selection -Toggle $toggle -ExpandCollapse $expandCollapse -Scroll $scroll
+    if (Test-ChromiumAnonymousWrapper -WindowClassName $windowClassName -Role $role -Name $name -AutomationId $autoId -Value $value -AvailableActions $availableActions) {
+      $wrappersSkipped++
+      continue
+    }
+    if ($Skeleton -and -not (Test-SkeletonElement -Role $role -Name $name -AutomationId $autoId -Value $value -AvailableActions $availableActions)) {
+      continue
+    }
+    $elementIdentity = Get-ElementIdentity $el
+    $stableId = Get-StableElementId $el
+    $index = Get-StableElementIndex -WindowKey $windowIndexKey -ElementId $stableId
+    $ambiguous = $seenIds.ContainsKey($stableId)
+    if ($ambiguous) {
+      # Duplicate provider IDs/fingerprints cannot identify an action target.
+      # Never silently overwrite the first entry or relocate an old index.
+      $prior = $seenIds[$stableId]
+      $prior.actionable = $false
+      $script:cachedElements.Remove([int]$prior.index)
+      $script:cachedIdentities.Remove([int]$prior.index)
+      $stableId += ':ambiguous:' + $seq
+      $index = Get-StableElementIndex -WindowKey $windowIndexKey -ElementId $stableId
+    } else {
+      $script:cachedElements[$index] = $el
+      $script:cachedIdentities[$index] = $elementIdentity
+    }
     $windowCapabilityMap[$elementIdentity] = @{
       invoke = $invoke; value = ($null -ne $vp); selection = $selection; toggle = $toggle;
       scroll = $scroll; range_value = $rangeValue; text = $textPatternSupported;
@@ -741,14 +903,15 @@ function Get-AccessibilityTree {
       index = $index
       actionable = -not $ambiguous
       element_id = $stableId
-      role = $cur.ControlType.ProgrammaticName
-      name = if ($name) { $name } else { '' }
-      value = if ($value) { $value } else { '' }
-      automation_id = if ($autoId) { $autoId } else { '' }
+      role = $role
+      name = $name
+      value = $value
+      automation_id = $autoId
       enabled = $cur.IsEnabled
       offscreen = $cur.IsOffscreen
       invokable = $invoke
       selected = $selected
+      available_actions = $availableActions
       native_window_handle = [int64]$cur.NativeWindowHandle
       rect = @{ x = $relX; y = $relY; width = (Safe-Int $rect.Width); height = (Safe-Int $rect.Height) }
       screen_rect = @{ x = (Safe-Int $rect.X); y = (Safe-Int $rect.Y); width = (Safe-Int $rect.Width); height = (Safe-Int $rect.Height) }
@@ -756,7 +919,9 @@ function Get-AccessibilityTree {
     $out.Add($item)
     if (-not $ambiguous) { $seenIds[$stableId] = $item }
   }
+  $script:lastWrappersSkipped = $wrappersSkipped
   $windowKey = [string]$Hwnd.ToInt64()
+  if ($null -eq $script:windowBackgroundCapabilities) { $script:windowBackgroundCapabilities = @{} }
   $script:windowBackgroundCapabilities[$windowKey] = $windowCapabilityMap
   while ($script:windowBackgroundCapabilities.Count -gt 32) {
     $oldestKey = @($script:windowBackgroundCapabilities.Keys)[0]
@@ -924,9 +1089,9 @@ function Assert-SensitiveConfirmation {
 }
 
 function Get-DocumentText {
-  param([IntPtr]$Hwnd, [int]$MaxLen = 3000)
+  param([IntPtr]$Hwnd, [int]$MaxLen = 3000, $RootElement = $null)
   try {
-    $root = [System.Windows.Automation.AutomationElement]::FromHandle($Hwnd)
+    $root = if ($null -ne $RootElement) { $RootElement } else { [System.Windows.Automation.AutomationElement]::FromHandle($Hwnd) }
     $tp = $null
     if ($root.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$tp)) {
       return $tp.DocumentRange.GetText($MaxLen)
@@ -975,7 +1140,7 @@ function Get-FocusedElementText {
 }
 
 function Get-SelectedText {
-  param([IntPtr]$Hwnd, [int]$MaxLen = 3000)
+  param([IntPtr]$Hwnd, [int]$MaxLen = 3000, $RootElement = $null)
   # Never call GetText on a selection range object.
   #
   # On Chromium/Electron windows the TextPatternRange returned by GetSelection()
@@ -994,7 +1159,7 @@ function Get-SelectedText {
   # endpoints are moved onto the selection's. Same element, same provider, same
   # text — only the broken range object is avoided.
   try {
-    $root = [System.Windows.Automation.AutomationElement]::FromHandle($Hwnd)
+    $root = if ($null -ne $RootElement) { $RootElement } else { [System.Windows.Automation.AutomationElement]::FromHandle($Hwnd) }
     $candidates = New-Object System.Collections.Generic.List[System.Windows.Automation.AutomationElement]
     $candidates.Add($root)
     $descendants = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)

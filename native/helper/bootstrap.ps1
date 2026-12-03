@@ -153,6 +153,13 @@ public static class DshWin32
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder sb, int max);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder sb, int max);
+  public static string GetWindowClassName(IntPtr h)
+  {
+    if (h == IntPtr.Zero) return "";
+    var sb = new StringBuilder(256);
+    int len = GetClassName(h, sb, sb.Capacity);
+    return len > 0 ? sb.ToString(0, len) : "";
+  }
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string windowName);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);

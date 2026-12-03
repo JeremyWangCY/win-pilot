@@ -106,9 +106,18 @@ function Invoke-WgcCapture {
 }
 
 function Do-AppState {
-  param([string]$App, [int]$WindowIndex, [bool]$WithScreenshot, [bool]$WithText, [string]$Dispatch, [bool]$DisableDiffing = $false, [bool]$TreeShownToModel = $true)
+  param([string]$App, [int]$WindowIndex, [bool]$WithScreenshot, [bool]$WithText, [string]$Dispatch, [bool]$DisableDiffing = $false, [bool]$TreeShownToModel = $true, [bool]$Skeleton = $false, [string]$RootElementId = '')
   $script:observation = $null
   $win = Resolve-TargetWindow -App $App -Index $WindowIndex
+  $rootElement = $null
+  if (-not [string]::IsNullOrWhiteSpace($RootElementId)) {
+    $RootElementId = $RootElementId.Trim()
+    # Resolve before clearing cachedElements so drill-down from a skeleton/state
+    # observation hits the live cache fast path and fails closed if missing.
+    $rootElement = Find-ElementByStableId -Hwnd $win.Hwnd -ElementId $RootElementId
+  } else {
+    $RootElementId = ''
+  }
   $fingerprint = Get-WindowObservationFingerprint $win.Hwnd
   # Observation never needs the foreground: WGC and PrintWindow both capture an
   # occluded window, and the UIA tree is read without activation. Forcing the
@@ -243,6 +252,7 @@ function Do-AppState {
   $accessibilityFormat = 'not_requested'
   $accessibilityTree = ''
   $accessibilityBaseRevision = $null
+  $wrappersSkipped = 0
   $script:cachedTreeHwnd = [IntPtr]::Zero
   $script:cachedElements = $null
   $script:cachedIdentities = $null
@@ -256,7 +266,8 @@ function Do-AppState {
       $isCommonDialog = ([string]$win.Title -match '(?i)^(save as|save|open|另存为|保存|打开)(\s.*)?$')
     }
     $treeDepth = if ($isCommonDialog) { 3 } else { 0 }
-    $tree = Get-AccessibilityTree $win.Hwnd -WinRect $win.Rect -MaxDepth $treeDepth
+    $tree = Get-AccessibilityTree $win.Hwnd -WinRect $win.Rect -MaxDepth $treeDepth -Skeleton:$Skeleton -RootElement $rootElement
+    $wrappersSkipped = [int]$script:lastWrappersSkipped
     $bestCachedElements = $script:cachedElements
     $bestCachedIdentities = $script:cachedIdentities
     # DESK-03: a freshly launched Win11 Notepad (and several WinUI apps) can
@@ -266,8 +277,8 @@ function Do-AppState {
     # permanent WinUI/UWP limitation; only probe it twice (500ms) before
     # returning the explicit unavailable diagnosis.  We retain the largest tree
     # seen, and never turn a missing provider into a fake element target.
-    $needsStabilization = ($tree.Count -le 2)
-    if ($tree.Count -gt 0 -and $tree.Count -le 2) {
+    $needsStabilization = (-not $RootElementId) -and ($tree.Count -le 2)
+    if ($needsStabilization -and $tree.Count -gt 0 -and $tree.Count -le 2) {
       for ($i = 0; $i -lt $tree.Count; $i++) {
         $item = $tree[$i]
         $role = '' + $item.role
@@ -283,9 +294,10 @@ function Do-AppState {
       $retryLimit = if ($tree.Count -eq 0) { 2 } else { 8 }
       for ($attempt = 0; $attempt -lt $retryLimit -and $needsStabilization; $attempt++) {
         Start-Sleep -Milliseconds 250
-        $retryTree = Get-AccessibilityTree $win.Hwnd -WinRect $win.Rect -MaxDepth $treeDepth
+        $retryTree = Get-AccessibilityTree $win.Hwnd -WinRect $win.Rect -MaxDepth $treeDepth -Skeleton:$Skeleton -RootElement $rootElement
         if ($retryTree.Count -gt $tree.Count) {
           $tree = $retryTree
+          $wrappersSkipped = [int]$script:lastWrappersSkipped
           $bestCachedElements = $script:cachedElements
           $bestCachedIdentities = $script:cachedIdentities
         }
@@ -312,20 +324,25 @@ function Do-AppState {
     if ($tree.Count -eq 0) { $accessibilityStatus = 'unavailable' }
     elseif ($tree.Count -le 2) { $accessibilityStatus = 'partial' }
     else { $accessibilityStatus = 'available' }
-    $deltaKey = Get-SessionObservationKey ('{0}:{1}' -f [string]$win.Hwnd.ToInt64(), $fingerprint)
+    $deltaKeyRaw = '{0}:{1}' -f [string]$win.Hwnd.ToInt64(), $fingerprint
+    if ($Skeleton) { $deltaKeyRaw += ':skeleton' }
+    if ($RootElementId) { $deltaKeyRaw += ':root=' + $RootElementId }
+    $deltaKey = Get-SessionObservationKey $deltaKeyRaw
     # Only a tree delivered to the model becomes the next incremental baseline.
     # Readiness probes and internal preconditions must not hide pending changes.
     $accessibilityDelta = Get-AccessibilityDelta -Key $deltaKey -Tree $tree -ShownToModel $TreeShownToModel -DisableDiffing $DisableDiffing
     $accessibilityRevision = $accessibilityDelta.revision
     $accessibilityBaseRevision = $accessibilityDelta.base_revision
     $accessibilityFormat = $accessibilityDelta.format
-    $accessibilityTree = Format-AccessibilityTree -Tree $tree -Delta $accessibilityDelta
+    $accessibilityTree = Format-AccessibilityTree -Tree $tree -Delta $accessibilityDelta -IncludeElementId:$Skeleton
     if ($DisableDiffing) { $accessibilityDelta = $null }
-    $docText = if ($isCommonDialog) {
+    $docText = if ($Skeleton) {
+      ''
+    } elseif ($isCommonDialog) {
       [string](($tree | ForEach-Object { @($_.name, $_.value) } | Where-Object { $_ }) -join "`n")
-    } else { Get-DocumentText $win.Hwnd }
+    } else { Get-DocumentText $win.Hwnd -RootElement $rootElement }
     $focusedElement = Get-FocusedElementText $win.Hwnd
-    $selectedText = if ($isCommonDialog) { '' } else { Get-SelectedText $win.Hwnd }
+    $selectedText = if ($isCommonDialog -or $Skeleton) { '' } else { Get-SelectedText $win.Hwnd -RootElement $rootElement }
     $selectedElements = @($tree | Where-Object { $_.selected } | ForEach-Object { "[$($_.index)] $($_.role): $($_.name)" })
   }
   if ((Get-WindowObservationFingerprint $win.Hwnd) -cne $fingerprint) {
@@ -365,6 +382,9 @@ function Do-AppState {
     screenshot_id = if ($shot -and $shot.path) { $shot.id } else { $null }
     elements = $tree
     element_count = $tree.Count
+    wrappers_skipped = $wrappersSkipped
+    skeleton = $Skeleton
+    root_element_id = $RootElementId
     accessibility_status = $accessibilityStatus
     accessibility_revision = $accessibilityRevision
     accessibility_delta = $accessibilityDelta

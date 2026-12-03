@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="256" viewBox="0 0 1200 256"
+     role="img" aria-labelledby="title desc">
+  <title id="title">语义 UIA 降噪与动作标注</title>
+  <desc id="desc">视觉前后对比图：左侧冗长灰色的匿名包装层经 skeleton 过滤后，化简为右侧带 drill-down、expand、invoke 动作标签的三行语义节点。</desc>
+
+  <defs>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#3B6EF6"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="1198" height="254" rx="22" fill="#FAF9F6" stroke="#E7E5DE" stroke-width="2"/>
+
+  <!-- Left: Visual Raw Wrapper Noise -->
+  <g id="raw-tree">
+    <rect x="52" y="30" width="446" height="196" rx="16" fill="#FFFFFF" stroke="#E7E5DE" stroke-width="1.5"/>
+    <text x="76" y="64" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="19" font-weight="700" fill="#6B675E">原始树</text>
+    <rect x="352" y="44" width="124" height="26" rx="8" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.2"/>
+    <text x="414" y="62" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13.5" font-weight="700" fill="#B45309">跳过 42 层</text>
+
+    <!-- Nested faded gray wrapper bars -->
+    <rect x="76" y="84" width="398" height="14" rx="5" fill="#E7E5DE"/>
+    <rect x="96" y="106" width="378" height="14" rx="5" fill="#ECEAE4"/>
+    <rect x="116" y="128" width="358" height="14" rx="5" fill="#F0EFEA"/>
+    <rect x="136" y="150" width="338" height="14" rx="5" fill="#F2F1EC" stroke="#D6D3C8" stroke-dasharray="4 3"/>
+    <rect x="156" y="172" width="318" height="14" rx="5" fill="#F2F1EC" stroke="#D6D3C8" stroke-dasharray="4 3"/>
+    <rect x="176" y="194" width="210" height="14" rx="5" fill="#DBEAFE"/>
+  </g>
+
+  <!-- Center: Skeleton Filter Arrow -->
+  <g id="prune-flow">
+    <rect x="530" y="92" width="140" height="28" rx="9" fill="#EEF3FF" stroke="#3B6EF6" stroke-width="1.2"/>
+    <text x="600" y="111" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#3B6EF6">skeleton</text>
+    <path d="M518 142 H678" fill="none" stroke="#3B6EF6" stroke-width="2.5" marker-end="url(#arrow-blue)"/>
+  </g>
+
+  <!-- Right: Clean Semantic UIA Nodes -->
+  <g id="clean-tree">
+    <rect x="698" y="30" width="450" height="196" rx="16" fill="#14171F" stroke="#262C3D" stroke-width="1.5"/>
+    <text x="724" y="64" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="19" font-weight="700" fill="#FFFFFF">语义 UIA</text>
+    <circle cx="1040" cy="57" r="4.5" fill="#22C55E"/>
+    <text x="1054" y="62" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="600" fill="#86EFAC">零抢焦</text>
+
+    <!-- Row 1: drill-down -->
+    <rect x="724" y="84" width="398" height="36" rx="9" fill="#1E293B" stroke="#3B6EF6" stroke-width="1.2"/>
+    <circle cx="742" cy="102" r="4" fill="#8FB0FF"/>
+    <rect x="758" y="97" width="148" height="10" rx="5" fill="#94A3B8" fill-opacity="0.6"/>
+    <rect x="996" y="90" width="114" height="24" rx="6" fill="#1E3A5F" stroke="#3B6EF6" stroke-width="1"/>
+    <text x="1053" y="106" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#93C5FD">drill-down</text>
+
+    <!-- Row 2: expand -->
+    <rect x="724" y="130" width="398" height="36" rx="9" fill="#1B2230"/>
+    <circle cx="742" cy="148" r="4" fill="#94A3B8"/>
+    <rect x="758" y="143" width="120" height="10" rx="5" fill="#94A3B8" fill-opacity="0.45"/>
+    <rect x="1014" y="136" width="96" height="24" rx="6" fill="#1E3A5F"/>
+    <text x="1062" y="152" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#93C5FD">expand</text>
+
+    <!-- Row 3: invoke -->
+    <rect x="724" y="176" width="398" height="36" rx="9" fill="#1B2230"/>
+    <circle cx="742" cy="194" r="4" fill="#22C55E"/>
+    <rect x="758" y="189" width="164" height="10" rx="5" fill="#F6F5F1" fill-opacity="0.8"/>
+    <rect x="1014" y="182" width="96" height="24" rx="6" fill="#14532D" stroke="#22C55E" stroke-width="1"/>
+    <text x="1062" y="198" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#86EFAC">invoke</text>
+  </g>
+</svg>

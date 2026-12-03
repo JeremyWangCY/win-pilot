@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="880" height="60" viewBox="0 0 880 60"
+     role="img" aria-labelledby="title desc">
+  <title id="title">04 · Semantic UIA</title>
+  <desc id="desc">Section 04 banner: Semantic UIA with deep-ink geometric index block.</desc>
+  <defs>
+    <clipPath id="bar-clip"><rect x="1" y="1" width="878" height="58" rx="14"/></clipPath>
+  </defs>
+  <rect x="1" y="1" width="878" height="58" rx="14" fill="#FAF9F6" stroke="#E7E5DE" stroke-width="1.5"/>
+  <g clip-path="url(#bar-clip)">
+    <rect x="0" y="0" width="84" height="60" fill="#1C1B18"/>
+    <path d="M84 0 L98 0 L84 60 Z" fill="#1C1B18" fill-opacity="0.12"/>
+    <text x="42" y="38" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="22" font-weight="800" fill="#FAF9F6">04</text>
+    <!-- Tree nodes glyph -->
+    <g transform="translate(110 18)">
+      <rect width="24" height="24" rx="6" fill="#F2EFE9"/>
+      <circle cx="7" cy="8" r="2.5" fill="#1C1B18"/>
+      <circle cx="17" cy="11" r="2.5" fill="#3B6EF6"/>
+      <circle cx="17" cy="17" r="2.5" fill="#10B981"/>
+      <path d="M7 10.5 V17 H14.5 M7 11 H14.5" fill="none" stroke="#6B675E" stroke-width="1.4"/>
+    </g>
+    <text x="148" y="38" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="23" font-weight="800" letter-spacing="-0.4" fill="#1C1B18">Semantic UIA</text>
+    <!-- Vibrant action pills motif on right -->
+    <rect x="774" y="23" width="24" height="14" rx="7" fill="#3B6EF6"/>
+    <rect x="804" y="23" width="24" height="14" rx="7" fill="#D97706"/>
+    <rect x="834" y="23" width="24" height="14" rx="7" fill="#10B981"/>
+  </g>
+</svg>

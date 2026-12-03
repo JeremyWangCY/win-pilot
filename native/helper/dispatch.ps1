@@ -805,7 +805,16 @@ function Invoke-ActionRequest {
       if ($null -eq $disableDiffing) { $disableDiffing = $false }
       $treeShown = Get-PayloadValue 'tree_shown_to_model'
       if ($null -eq $treeShown) { $treeShown = $true }
-      $st = Do-AppState -App $app -WindowIndex $idx -WithScreenshot ([bool]$shot) -WithText ([bool]$withText) -Dispatch (Get-Dispatch) -DisableDiffing ([bool]$disableDiffing) -TreeShownToModel ([bool]$treeShown)
+      $skeleton = [bool](Get-PayloadValue 'skeleton')
+      $rawRootId = Get-PayloadValue 'root_element_id'
+      $rootElementId = ''
+      if ($null -ne $rawRootId) {
+        if ([string]::IsNullOrWhiteSpace([string]$rawRootId)) {
+          throw 'element_not_found: root_element_id is empty'
+        }
+        $rootElementId = ([string]$rawRootId).Trim()
+      }
+      $st = Do-AppState -App $app -WindowIndex $idx -WithScreenshot ([bool]$shot) -WithText ([bool]$withText) -Dispatch (Get-Dispatch) -DisableDiffing ([bool]$disableDiffing) -TreeShownToModel ([bool]$treeShown) -Skeleton $skeleton -RootElementId $rootElementId
       $result.window = $st.window
       if ($null -ne $st.active_popup) { $result.active_popup = $st.active_popup }
       $result.snapshot_id = $st.snapshot_id
@@ -814,6 +823,9 @@ function Invoke-ActionRequest {
       $result.screenshot = $st.screenshot
       $result.elements = $st.elements
       $result.element_count = $st.element_count
+      if ($st.wrappers_skipped -gt 0) { $result.wrappers_skipped = [int]$st.wrappers_skipped }
+      if ($st.skeleton) { $result.skeleton = $true }
+      if ($st.root_element_id) { $result.root_element_id = $st.root_element_id }
       $result.accessibility_status = $st.accessibility_status
       $result.accessibility_revision = $st.accessibility_revision
       $result.accessibility_delta = $st.accessibility_delta
@@ -826,7 +838,11 @@ function Invoke-ActionRequest {
         # Match the native Computer Use presentation: a compact, copyable tree
         # for model reasoning while retaining the richer `elements` array for
         # DSH callers that need structured fields.
-        @{ status = $st.accessibility_status; format = $st.accessibility_format; tree_shown_to_model = $st.tree_shown_to_model; base_revision = $st.accessibility_base_revision; revision = $st.accessibility_revision; delta = $st.accessibility_delta; tree = $st.accessibility_tree; document_text = $st.document_text; focused_element = $st.focused_element; selected_text = $st.selected_text; selected_elements = $st.selected_elements }
+        $a11y = @{ status = $st.accessibility_status; format = $st.accessibility_format; tree_shown_to_model = $st.tree_shown_to_model; base_revision = $st.accessibility_base_revision; revision = $st.accessibility_revision; delta = $st.accessibility_delta; tree = $st.accessibility_tree; document_text = $st.document_text; focused_element = $st.focused_element; selected_text = $st.selected_text; selected_elements = $st.selected_elements }
+        if ($st.wrappers_skipped -gt 0) { $a11y.wrappers_skipped = [int]$st.wrappers_skipped }
+        if ($st.skeleton) { $a11y.skeleton = $true }
+        if ($st.root_element_id) { $a11y.root_element_id = $st.root_element_id }
+        $a11y
       } else { $null }
       $result.dispatch = (Get-Dispatch)
       $result.message = "State captured for '$app' ($($st.element_count) elements)"
