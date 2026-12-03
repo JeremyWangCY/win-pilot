@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg"
      width="1200" height="340" viewBox="0 0 1200 340"
      role="img" aria-labelledby="title desc">
-  <title id="title">Win-Pilot v0.6.10 — 后台优先的 Windows AI 操控运行时</title>
+  <title id="title">Win-Pilot — 后台优先的 Windows AI 操控运行时</title>
   <desc id="desc">主视觉图展示 Win-Pilot 图标、标题、一句话定位，以及极简无标题栏 Warm Studio 独立任务桌面小窗与显式接管按钮。</desc>
 
   <defs>
@@ -30,9 +30,6 @@
       <path d="M276 236 L276 424 L322 380 L354 450 L398 430 L366 362 L430 362 Z"
             fill="url(#wp-pointer)" stroke="#0A0D14" stroke-width="26" stroke-linejoin="round" paint-order="stroke"/>
     </g>
-
-    <rect x="82" y="16" width="88" height="32" rx="9" fill="#EEF3FF" stroke="#C7D7FE" stroke-width="1.2"/>
-    <text x="126" y="38" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="700" fill="#3B6EF6">v0.6.10</text>
 
     <text x="0" y="140" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="64" font-weight="800" letter-spacing="-1.6" fill="#1C1B18">Win-Pilot</text>
     <text x="0" y="186" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="22" font-weight="500" fill="#57534B">后台优先的 Windows AI 操控运行时</text>
