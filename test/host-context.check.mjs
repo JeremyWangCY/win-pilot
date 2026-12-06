@@ -19,6 +19,9 @@ try {
   assert.equal((await source.read()).desktopEnvironment, 'current', 'live changes must reach an existing client')
   assert.equal(resolveHostContext({ env:{}, parentPid:-1, directory }), null, 'unrelated hosts keep their own defaults')
   assert.throws(() => resolveHostContext({ env:{ DSH_SHELL:'1' }, parentPid:-1, directory }), /not connected/)
+  // The refusal must name the only working remedy: a shell-capable host without a
+  // plugin-generated context has no way to "reload the plugin" into this process.
+  assert.throws(() => resolveHostContext({ env:{ DSH_SHELL:'1' }, parentPid:-1, directory }), /WIN_PILOT_NO_HOST_CONTEXT=1/)
   settings = { ...settings, desktopEnvironment: 'task' }
   const { stdout } = await promisify(execFile)(process.execPath, ['bin/win-pilot.js', 'status', '--json'], {
     env:{ ...process.env, ...host.environment(), DSH_SHELL:'1', WIN_PILOT_NO_HOST_CONTEXT:'0' }, windowsHide:true,
