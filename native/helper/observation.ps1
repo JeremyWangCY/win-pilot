@@ -1,4 +1,4 @@
-﻿function Get-PayloadValue {
+function Get-PayloadValue {
   param([string]$Name)
   if ($null -ne $script:payload -and $script:payload.PSObject.Properties[$Name]) {
     return $script:payload.$Name
@@ -328,7 +328,14 @@ function Get-CandidateWindows {
             $names[$w.Pid] = Get-ProcessNameFast -ProcessId $w.Pid -Cache $names
           }
         }
-        $filtered = @($wins | Where-Object { $names[$_.Pid] -ieq $App })
+        # Callers read `ego.exe` off the executable name while ProcessName is the
+        # bare stem `ego`. Both spellings name the same app, so compare on the
+        # stem as well; `app_not_found` for a name the user can see is pure
+        # trial-and-error otherwise.
+        $appStem = $App -replace '\.exe$', ''
+        $filtered = @($wins | Where-Object {
+          $names[$_.Pid] -ieq $App -or $names[$_.Pid] -ieq $appStem
+        })
       }
     }
   }
@@ -359,8 +366,21 @@ function Resolve-TargetWindow {
       throw "window_not_found: hwnd $Hwnd"
     }
   } else {
+    # No target at all is a caller mistake, not "the whole desktop": an empty
+    # app matched every window and the scoring below then picked an unrelated
+    # one (typically explorer's Program Manager), so the caller observed the
+    # wrong window and believed it had succeeded. Refuse instead of guessing.
+    if ([string]::IsNullOrWhiteSpace($App)) {
+      throw 'target_required: pass hwnd (or window {hwnd:N} / {id:N}) from list_windows, or an app name'
+    }
     $cand = Get-CandidateWindows -App $App
-    if ($cand.Count -eq 0) { throw "app_not_found: $App" }
+    if ($cand.Count -eq 0) {
+      $available = @(Get-CandidateWindows -App '' | Select-Object -First 12 | ForEach-Object {
+        "{0} hwnd={1} pid={2} '{3}'" -f (Get-ProcessNameFast -ProcessId $_.Pid), $_.Hwnd.ToInt64(), $_.Pid, $_.Title
+      })
+      $hint = if ($available.Count -gt 0) { '; visible windows: ' + ($available -join ' | ') } else { '' }
+      throw "app_not_found: $App$hint"
+    }
     if ($Index -gt 0) {
       if ($Index -gt $cand.Count) { throw 'window_not_found: window_index exceeds the candidate count' }
       $target = $cand[($Index - 1)]
