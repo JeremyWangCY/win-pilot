@@ -5791,8 +5791,31 @@ function Invoke-ActionRequest {
       $cand = Get-CandidateWindows -App ([string]$app)
       $infos = @()
       foreach ($w in $cand) { $infos += (Get-WindowInfo $w -IncludeIdentity $false) }
+      # Projecting to named keys is for callers that only need a few of them.
+      # Every window carries foreground/id/minimized/rect/process_name/title/app/
+      # pid/hwnd, which is the bulk of a 12-window reply; `fields` lets a caller
+      # ask for `hwnd,title` and skip the rest.
+      $fields = @()
+      $rawFields = Get-PayloadValue 'fields'
+      if ($rawFields) {
+        if ($rawFields -is [string]) { $fields = @($rawFields -split '[, ]+' | Where-Object { $_ }) }
+        else { $fields = @($rawFields | ForEach-Object { [string]$_ } | Where-Object { $_ }) }
+      }
+      if ($fields.Count -gt 0) {
+        $allowed = @('foreground','id','minimized','rect','process_name','title','app','pid','hwnd')
+        $unknown = @($fields | Where-Object { $allowed -notcontains $_ })
+        if ($unknown.Count -gt 0) {
+          throw "unknown fields: $($unknown -join ', '); available: $($allowed -join ', ')"
+        }
+        $infos = @($infos | ForEach-Object {
+          $projected = [ordered]@{}
+          foreach ($name in $fields) { $projected[$name] = $_.$name }
+          [pscustomobject]$projected
+        })
+      }
       $result.windows = $infos
       $result.window_count = $cand.Count
+      if ($fields.Count -gt 0) { $result.fields = $fields }
       if ($app) {
         $result.message = "Found $($cand.Count) window(s) matching '$app'"
       } else {
