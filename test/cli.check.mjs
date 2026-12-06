@@ -120,4 +120,21 @@ function capture() {
   assert.match(out.stderr(), /either --stdin or --payload/)
 }
 
+// `--payload -` is the shell-portable transport: the npm win-pilot.cmd shim is a
+// batch file, so inline JSON that works in PowerShell arrives mangled there.
+{
+  const out = capture()
+  out.io.stdin = Readable.from(['{"action":"list_windows"}'])
+  const code = await runCli(['request', '--payload', '-', '--json'], out.io)
+  assert.equal(code, 0, out.stderr())
+  assert.deepEqual(calls.at(-1), { request: { action: 'list_windows' } })
+}
+
+{
+  const out = capture()
+  const code = await runCli(['request', '--payload', '{\\action\\\\list_windows}', '--json'], out.io)
+  assert.equal(code, 2)
+  assert.match(out.stderr(), /--payload -/, 'a shell-mangled payload must point at the stdin transport')
+}
+
 console.log('cli check PASSED')
