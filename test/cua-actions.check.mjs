@@ -63,6 +63,22 @@ for (const button of ['left', 'right', 'middle', 'wheel', 'back', 'forward']) {
 assert.deepEqual(normalizeComputerAction({ action: 'get_window_state', window: { id: 42, app: 'notepad.exe' }, include_screenshot: false }), {
   requestedAction: 'get_window_state', action: 'get_window_state', args: { action: 'get_window_state', window: { id: 42, app: 'notepad.exe' }, include_screenshot: false, hwnd: 42, app: 'notepad.exe', screenshot: false },
 })
+// list_windows exposes both `id` and `hwnd`; a caller reading either one into the
+// window object must hit that exact window. Dropping `hwnd` used to leave the
+// target empty, so the helper auto-picked an unrelated window and reported
+// success against the wrong one.
+for (const handleKey of ['hwnd', 'handle']) {
+  const normalized = normalizeComputerAction({ action: 'get_window_state', window: { [handleKey]: 132454 } })
+  assert.equal(normalized.args.hwnd, 132454, `window.${handleKey} must become the target hwnd`)
+}
+assert.equal(normalizeComputerAction({ action: 'get_window_state', window: { id: 7, hwnd: 132454 } }).args.hwnd, 7,
+  'window.id keeps precedence when a caller supplies both')
+assert.equal(normalizeComputerAction({ action: 'get_window_state', hwnd: 99, window: { hwnd: 132454 } }).args.hwnd, 99,
+  'an explicit top-level hwnd always wins over the window object')
+assert.equal(normalizeComputerAction({ action: 'get_window_state', window: { hwnd: '132454' } }).args.hwnd, 132454,
+  'a numeric string handle is accepted rather than dropped')
+assert.equal(normalizeComputerAction({ action: 'get_window_state', window: { app: 'Feishu' } }).args.hwnd, undefined,
+  'a window object with only an app must not invent an hwnd')
 assert.deepEqual(normalizeComputerAction({ action: 'launch_app', app: 'notepad.exe' }), {
   requestedAction: 'launch_app', action: 'launch_app', args: { action: 'launch_app', name: 'notepad.exe' },
 })
