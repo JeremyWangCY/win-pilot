@@ -8,10 +8,14 @@ description: Operate Windows desktop applications and Win-Pilot-owned Chromium s
 Use the `computer` tool when the host exposes it. Otherwise call the CLI with a complete JSON request:
 
 ```powershell
-win-pilot request --payload '{"action":"list_apps"}' --json
+'{"action":"list_apps"}' | win-pilot request --payload - --json
 ```
 
 Observe before acting. Reuse returned window objects, browser targets, `snapshot_id`, `screenshot_id`, and element references only with the state that produced them. Prefer semantic elements and text actions over coordinates. When `get_window_state` or `post_action_observation` returns `active_popup: { hwnd, title }`, target `active_popup.hwnd` directly to handle the modal dialog instead of calling `list_windows`.
+
+Target a window by `hwnd`, or by the window object from `list_windows` (`window: { hwnd }`, `{ id }`, or `{ handle }` — all three name the same window), or by `app` as either the process stem (`Feishu`) or the executable name (`Feishu.exe`). A desktop action with no target at all is refused with `target_required` rather than defaulting to some window, and an unmatched `app` returns `app_not_found` listing the visible windows.
+
+`screenshot` captures a whole display by default. Pass `window: { hwnd }` to crop to that window instead; the reply names which one it captured. Use `get_window_state` when you also need the element tree. `list_windows` accepts `fields` (for example `fields: "hwnd,title"`) to project each entry to just the keys you need, which cuts the reply substantially when you only want to know which windows exist; an unknown key is refused with the available ones.
 
 Desktop coordinates are window-local when a window target is supplied. Background dispatch never implies permission to foreground a window. Use foreground control only when the task permits it.
 
