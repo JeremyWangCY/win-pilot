@@ -3780,21 +3780,21 @@ function Split-AppCommand {
   $trimmed = ([string]$Name).Trim()
   if (-not $trimmed) { return @($trimmed, @()) }
 
-  # whitespace tokenizer that respects double quotes
+  # whitespace tokenizer that respects double quotes. A quote only delimits; it
+  # does not end the token, so `--flag="some arg"` stays one argument.
   $tokens = New-Object System.Collections.Generic.List[string]
   $sb = ''
   $inQuote = $false
+  $tokenQuoted = $false
   foreach ($ch in $trimmed.ToCharArray()) {
-    if ($ch -eq '"') {
-      if ($inQuote) { if ($sb) { $tokens.Add($sb); $sb = '' }; $inQuote = $false }
-      else { $inQuote = $true }
-    } elseif ($ch -eq ' ' -and -not $inQuote) {
-      if ($sb) { $tokens.Add($sb); $sb = '' }
-    } else {
-      $sb += $ch
+    if ($ch -eq '"') { $inQuote = -not $inQuote; $tokenQuoted = $true; continue }
+    if ($ch -eq ' ' -and -not $inQuote) {
+      if ($sb -ne '' -or $tokenQuoted) { $tokens.Add($sb); $sb = ''; $tokenQuoted = $false }
+      continue
     }
+    $sb += $ch
   }
-  if ($sb) { $tokens.Add($sb) }
+  if ($sb -ne '' -or $tokenQuoted) { $tokens.Add($sb) }
 
   if ($tokens.Count -eq 0) { return @($trimmed, @()) }
 
@@ -3813,6 +3813,9 @@ function Split-AppCommand {
       }
     }
   }
+  # Arguments stay unquoted here: Split-AppCommand returns tokens and its contract
+  # is asserted by round4-hardening. Quoting happens at the launch boundary
+  # (Format-LaunchArgument) where the list is actually joined with spaces.
   # bare executable name without a path/extension: Start-Process fails on this machine's
   # restricted lookup ("system cannot find all information required") — resolve the real
   # path on PATH and retry with the .exe suffix so `open_app { name: "notepad" }` works
@@ -3823,6 +3826,16 @@ function Split-AppCommand {
     } catch { }
   }
   return @($filePath, $argList)
+}
+
+function Format-LaunchArgument {
+  # Quote one argument for a space-joined command line. Both Start-Process
+  # -ArgumentList and LaunchShellSilent join with plain spaces, so an unquoted
+  # `C:\Program Files\App\app.exe` argument silently became two arguments and the
+  # child received a truncated path — the launch still reported success.
+  param([string]$Argument)
+  if ($Argument -eq '' -or $Argument -match '\s') { return '"' + $Argument + '"' }
+  return $Argument
 }
 
 # Actions that inject input into whatever window is focused. Everything else
@@ -5375,6 +5388,13 @@ function Invoke-ActionRequest {
         if (Test-Path -LiteralPath $aliasPath) { $filePath = $aliasPath }
       }
       [WinPilotInputMonitor]::Check(); [WinPilotInputMonitor]::MarkDispatched()
+      # Quote arguments at the boundary that joins them with spaces. A quoted
+      # path argument like "C:\Program Files\App\app.exe" is split into tokens by
+      # Split-AppCommand, and re-joining the bare tokens dropped the quotes, so
+      # the child received a truncated path while the launch still reported ok.
+      # Done here, after the browser flag handling, so those flags are not
+      # double-quoted.
+      $argList = @($argList | ForEach-Object { Format-LaunchArgument ([string]$_) })
       if ($foregroundLaunch) {
         try {
           $proc = if ($isActivationProtocol) {
