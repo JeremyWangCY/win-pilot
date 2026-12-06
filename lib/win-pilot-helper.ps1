@@ -5931,7 +5931,14 @@ function Invoke-ActionRequest {
        $result.display = $disp
        $result.viewport = @{ coordinate_space = 'screen'; display = $disp; x = $ix; y = $iy; width = $iw; height = $ih; scale = 1 }
        $script:lastScreenshot = @{ id = $result.screenshot_id; control_session_id = (Get-ControlSessionId); hwnd = [IntPtr]::Zero; rect = $null; created = [DateTime]::UtcNow }
-       $result.message = "Screenshot of display $disp captured ($iw x $ih) at screen ($ix, $iy)"
+       # A window target crops to that window, so naming only the display made a
+       # window capture look like a full-screen one: callers read "display 1" and
+       # concluded hwnd had been ignored, even when the crop was correct.
+       if ($shotHwnd -ne [IntPtr]::Zero) {
+         $result.message = "Screenshot of window $($shotHwnd.ToInt64()) captured ($iw x $ih) at screen ($ix, $iy); use get_window_state for the window with its element tree"
+       } else {
+         $result.message = "Screenshot of display $disp captured ($iw x $ih) at screen ($ix, $iy)"
+       }
     }
 
     'switch_display' {

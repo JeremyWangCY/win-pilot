@@ -106,6 +106,7 @@ assert.equal(shotRes.action, 'screenshot')
 assert.ok(typeof shotRes.path === 'string' && shotRes.path.length > 0, `screenshot must return a path: ${JSON.stringify(shotRes)}`)
 assert.ok(fs.existsSync(shotRes.path), `screenshot file must exist on disk: ${shotRes.path}`)
 assert.ok(shotRes.width > 0 && shotRes.height > 0, `screenshot width/height must be positive: ${shotRes.width}x${shotRes.height}`)
+assert.match(shotRes.message || '', /^Screenshot of display \d+ captured/, `display screenshot message must name the display: ${shotRes.message}`)
 
 // zoom: 10x10 crop of the screenshot we just took
 const zoomRes = await tool.execute({ action: 'zoom', screenshot_path: shotRes.path, x: 0, y: 0, width: 10, height: 10 })
@@ -135,6 +136,8 @@ assert.ok(
 // capture or inspect a user's existing application merely to find a convenient
 // window with a non-empty accessibility tree.
 let stateRes = null
+let winShotRes = null
+let fixtureHwnd = 0
 let fixturePid = 0
 let fixtureObservation = null
 try {
@@ -164,6 +167,8 @@ try {
       fixtureObservation = candidate
       if (candidate.ok && candidate.elements?.length > 0 && candidate.screenshot?.path) {
         stateRes = candidate
+        fixtureHwnd = fixture.hwnd
+        winShotRes = await tool.execute({ action: 'screenshot', window: { hwnd: fixture.hwnd } })
         break
       }
     }
@@ -183,10 +188,16 @@ assert.ok(
   !stateRes.screenshot.method || ['windows_graphics_capture', 'print_window'].includes(stateRes.screenshot.method),
   `screenshot method must be windows_graphics_capture or print_window, got ${stateRes.screenshot.method}`
 )
+assert.ok(winShotRes?.ok === true, `window-targeted screenshot must succeed: ${JSON.stringify(winShotRes)}`)
+assert.match(
+  winShotRes.message || '',
+  new RegExp(`^Screenshot of window ${fixtureHwnd} captured`),
+  `window-targeted screenshot message must name the captured window instead of display: ${winShotRes.message}`
+)
 
 // The capture outputs exist only to verify this test.  Delete the exact paths
 // returned by the helper so regression runs do not retain desktop snapshots.
-for (const capturePath of new Set([shotRes.path, zoomRes.path, stateRes.screenshot.path])) {
+for (const capturePath of new Set([shotRes.path, zoomRes.path, stateRes.screenshot.path, winShotRes.path])) {
   try { fs.unlinkSync(capturePath) } catch { /* already removed by the helper */ }
 }
 
