@@ -281,11 +281,15 @@ function Assert-ForegroundTarget {
     $diag = Get-ForegroundDiagnostics -TargetHwnd $Win.Hwnd -Attempts $attempts -ElapsedMs $sw.ElapsedMilliseconds -TimeoutMs $TimeoutMs
     $script:lastForegroundDiagnostics = $diag
     # SendInput has no HWND target. Continuing after a failed activation would
-    # deliver real input to whichever app the user is actually using.
-    throw ("foreground_activation_unconfirmed: target hwnd {0} did not become foreground after {1} attempts ({2}ms, reason={3}); foreground held by hwnd={4} pid={5} process='{6}' title='{7}' (session={8}, remote={9}); no real input was sent" -f `
+    # deliver real input to whichever app the user is actually using (or fail
+    # with SendInput=0 when the child session input desktop is detached).
+    $hint = if ($diag.reason -eq 'no_foreground_window_or_session_detached') {
+      '. The child session input desktop is detached — use UIA background actions (invoke/set_value) or call task_desktop restart instead of retrying SendInput.'
+    } else { '' }
+    throw ("foreground_activation_unconfirmed: target hwnd {0} did not become foreground after {1} attempts ({2}ms, reason={3}); foreground held by hwnd={4} pid={5} process='{6}' title='{7}' (session={8}, remote={9}); no real input was sent{10}" -f `
       $diag.target_hwnd, $diag.attempts, $diag.elapsed_ms, $diag.reason, `
       $diag.foreground_hwnd, $diag.foreground_pid, $diag.foreground_process, $diag.foreground_title, `
-      $diag.windows_session_id, $diag.is_remote_session)
+      $diag.windows_session_id, $diag.is_remote_session, $hint)
   }
   return $true
 }
@@ -2245,12 +2249,18 @@ function Invoke-ActionRequest {
       $iw = $ir - $ix; $ih = $ib - $iy
       if ($iw -lt 1 -or $ih -lt 1) { throw "screenshot: requested region does not intersect display $disp bounds" }
       $bmp = New-Object System.Drawing.Bitmap($iw, $ih)
-      $g = [System.Drawing.Graphics]::FromImage($bmp)
-      $g.CopyFromScreen($ix, $iy, 0, 0, (New-Object System.Drawing.Size($iw, $ih)))
-      $g.Dispose()
+      $g = $null
       $path = Join-Path $dir ("disp-{0}.png" -f ([guid]::NewGuid().ToString('N')))
-      $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
-      $bmp.Dispose()
+      try {
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.CopyFromScreen($ix, $iy, 0, 0, (New-Object System.Drawing.Size($iw, $ih)))
+        $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+      } catch {
+        throw "desktop_capture_unavailable: CopyFromScreen failed ($($_.Exception.Message)); the desktop session may be detaching or restarting — re-check task_desktop status and re-observe"
+      } finally {
+        if ($g) { $g.Dispose() }
+        if ($bmp) { $bmp.Dispose() }
+      }
       # ponytail: GUID disp files are unbounded — keep newest 50, same policy as shot-*.png
       Get-ChildItem $dir -Filter 'disp-*.png' -ea SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -Skip 50 | Remove-Item -Force -ea SilentlyContinue
       $result.path = $path

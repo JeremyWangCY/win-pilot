@@ -17,7 +17,7 @@ const provider=createBrowserProvider({execute:(action,args,signal)=>new Promise(
 const runtime=createWinPilotRuntime({browserProvider:provider})
 const server=createMcpServer({runtime})
 try {
-  const request=server.handle({jsonrpc:'2.0',id:71,method:'tools/call',params:{name:'computer',arguments:{action:'browser_navigate'}}})
+  const request=server.handle({jsonrpc:'2.0',id:71,method:'tools/call',params:{name:'win_pilot',arguments:{action:'browser_navigate'}}})
   await ready
   await server.handle({jsonrpc:'2.0',method:'notifications/cancelled',params:{requestId:71}})
   const response=await request

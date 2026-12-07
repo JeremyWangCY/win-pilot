@@ -29,7 +29,7 @@ apply({
   skills: { register(skill) { registeredSkill = skill } },
 }, { browserControl: true })
 assert.equal(registeredSkill, WIN_PILOT_SKILL, 'apply with browserControl=true registers the exact model-facing skill with DSH')
-assert.equal(registeredTool?.name, 'computer', 'apply registers the computer tool under DSH schema validation')
+assert.equal(registeredTool?.name, 'win_pilot', 'apply registers the win_pilot tool under DSH schema validation')
 // Scope-aware DSH hosts register a provider factory and await its results, so
 // list()/get() must return thenables. Returning plain arrays/objects makes the
 // host fail with "promise.then is not a function" when it awaits them.

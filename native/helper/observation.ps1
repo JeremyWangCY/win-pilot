@@ -733,11 +733,12 @@ function Test-SkeletonElement {
 }
 
 function Get-SubtreeElements {
-  param($Root, [int]$MaxDepth = 0, [int]$Limit = $script:MAX_ELEMENTS)
+  param($Root, [int]$MaxDepth = 0, [int]$Limit = $script:MAX_ELEMENTS, [switch]$CommonDialog)
   if ($MaxDepth -gt 0) {
     # Explorer-backed common dialogs can expose the entire Shell namespace as
-    # descendants. Walk only a few ControlView levels so filename, location,
-    # and action controls stay available without enumerating the filesystem.
+    # descendants. Walk ControlView levels up to MaxDepth while pruning deep
+    # Shell Tree/List subtrees (depth >= 3) so filename Edit (AutomationId=1001),
+    # location, and action controls stay available without enumerating the filesystem.
     # Skeleton mode also uses a shallow breadth-first walk so structural
     # landmarks and top-level controls are discovered without walking deep trees.
     $children = New-Object System.Collections.Generic.List[object]
@@ -750,7 +751,17 @@ function Get-SubtreeElements {
       $child = $walker.GetFirstChild($entry.element)
       while ($null -ne $child -and $children.Count -lt $Limit) {
         $children.Add($child)
-        $queue.Enqueue([PSCustomObject]@{ element = $child; depth = ([int]$entry.depth + 1) })
+        $nextDepth = [int]$entry.depth + 1
+        $pruneSubtree = $false
+        if ($CommonDialog -and $nextDepth -ge 3) {
+          try {
+            $ct = [string]$child.Current.ControlType.ProgrammaticName
+            if ($ct -eq 'ControlType.Tree' -or $ct -eq 'ControlType.List') { $pruneSubtree = $true }
+          } catch { }
+        }
+        if (-not $pruneSubtree) {
+          $queue.Enqueue([PSCustomObject]@{ element = $child; depth = $nextDepth })
+        }
         $child = $walker.GetNextSibling($child)
       }
     }
@@ -813,7 +824,8 @@ function Get-AccessibilityTree {
     [int]$MaxDepth = 0,
     [switch]$Skeleton,
     [string]$RootElementId = '',
-    $RootElement = $null
+    $RootElement = $null,
+    [switch]$CommonDialog
   )
   if ($MaxElements -le 0) { $MaxElements = 2000 }
   $aeRoot = $null
@@ -842,7 +854,7 @@ function Get-AccessibilityTree {
     if ($effectiveMaxDepth -le 0 -or $effectiveMaxDepth -gt 4) { $effectiveMaxDepth = 4 }
   }
   $collectLimit = if ($effectiveMaxDepth -gt 0) { [Math]::Min([Math]::Max($MaxElements * 4, 2000), 8000) } else { $MaxElements }
-  $children = Get-SubtreeElements -Root $aeRoot -MaxDepth $effectiveMaxDepth -Limit $collectLimit
+  $children = Get-SubtreeElements -Root $aeRoot -MaxDepth $effectiveMaxDepth -Limit $collectLimit -CommonDialog:$CommonDialog
   if ($null -eq $children) { $children = @() }
   $out = New-Object System.Collections.Generic.List[object]
   $seq = 0

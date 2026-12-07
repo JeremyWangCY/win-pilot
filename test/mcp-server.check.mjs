@@ -19,13 +19,13 @@ assert.equal(initialized.result.serverInfo.name, 'win-pilot')
 
 const listed = await server.handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
 assert.equal(listed.result.tools.length, 1)
-assert.equal(listed.result.tools[0].name, 'computer')
+assert.equal(listed.result.tools[0].name, 'win_pilot')
 assert.equal(listed.result.tools[0].inputSchema.type, 'object')
 assert.ok(listed.result.tools[0].inputSchema.properties.action)
 
 const called = await server.handle({
   jsonrpc: '2.0', id: 3, method: 'tools/call',
-  params: { name: 'computer', arguments: { action: 'wait', seconds: 0 } },
+  params: { name: 'win_pilot', arguments: { action: 'wait', seconds: 0 } },
 })
 assert.deepEqual(calls, [{ action: 'wait', seconds: 0 }])
 assert.equal(called.result.isError, false)

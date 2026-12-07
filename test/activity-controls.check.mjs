@@ -40,7 +40,7 @@ const activity = createActivityReporter({
 })
 const runtime = createWinPilotRuntime()
 try {
-  await activity.begin('activity-ui-test', 'task')
+  await activity.begin('activity-ui-test', 'current')
   let window
   for (let attempt = 0; attempt < 100 && !window; attempt++) {
     const listed = await runtime.act('list_windows')

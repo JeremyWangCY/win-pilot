@@ -265,8 +265,11 @@ function Do-AppState {
     if (-not $isCommonDialog) {
       $isCommonDialog = ([string]$win.Title -match '(?i)^(save as|save|open|另存为|保存|打开)(\s.*)?$')
     }
-    $treeDepth = if ($isCommonDialog) { 3 } else { 0 }
-    $tree = Get-AccessibilityTree $win.Hwnd -WinRect $win.Rect -MaxDepth $treeDepth -Skeleton:$Skeleton -RootElement $rootElement
+    # Windows 11 Save/Open common dialogs nest FileNameControlHost -> Pane/ComboBox [1001] -> Edit [1001]
+    # at depth 7-9; depth 6 truncated at the parent Pane [1001]. Walk to depth 10 while pruning
+    # Shell Tree/List containers (CommonDialog) so File Name Edit is always discovered quickly.
+    $treeDepth = if ($isCommonDialog) { 10 } else { 0 }
+    $tree = Get-AccessibilityTree $win.Hwnd -WinRect $win.Rect -MaxDepth $treeDepth -Skeleton:$Skeleton -RootElement $rootElement -CommonDialog:$isCommonDialog
     $wrappersSkipped = [int]$script:lastWrappersSkipped
     $bestCachedElements = $script:cachedElements
     $bestCachedIdentities = $script:cachedIdentities
@@ -294,7 +297,7 @@ function Do-AppState {
       $retryLimit = if ($tree.Count -eq 0) { 2 } else { 8 }
       for ($attempt = 0; $attempt -lt $retryLimit -and $needsStabilization; $attempt++) {
         Start-Sleep -Milliseconds 250
-        $retryTree = Get-AccessibilityTree $win.Hwnd -WinRect $win.Rect -MaxDepth $treeDepth -Skeleton:$Skeleton -RootElement $rootElement
+        $retryTree = Get-AccessibilityTree $win.Hwnd -WinRect $win.Rect -MaxDepth $treeDepth -Skeleton:$Skeleton -RootElement $rootElement -CommonDialog:$isCommonDialog
         if ($retryTree.Count -gt $tree.Count) {
           $tree = $retryTree
           $wrappersSkipped = [int]$script:lastWrappersSkipped

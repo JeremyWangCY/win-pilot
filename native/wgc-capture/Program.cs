@@ -59,6 +59,13 @@ static class Program
         device = D3D11.D3D11CreateDevice(DriverType.Hardware, DeviceCreationFlags.BgraSupport, FeatureLevel.Level_11_0);
     }
 
+    private static void ResetDevice()
+    {
+        foreach (var hwndValue in captureSlots.Keys.ToArray()) RemoveCaptureSlot(hwndValue);
+        try { device?.Dispose(); } catch { }
+        device = null;
+    }
+
     private static IDirect3DDevice CreateWinRtDevice()
     {
         EnsureDevice();
@@ -245,6 +252,23 @@ static class Program
                     var slot = GetCaptureSlot(hwndValue);
                     var result = await slot.CaptureAsync(parts[1]);
                     Console.WriteLine($"OK {result.Width} {result.Height}");
+                }
+                catch (Exception firstError) when (firstError is ObjectDisposedException || firstError is COMException)
+                {
+                    // A disposed WinRT/D3D11 device or invalidated capture item must never
+                    // permanently poison the WGC server; rebuild device + slot and retry once.
+                    ResetDevice();
+                    try
+                    {
+                        var slot = GetCaptureSlot(hwndValue);
+                        var result = await slot.CaptureAsync(parts[1]);
+                        Console.WriteLine($"OK {result.Width} {result.Height}");
+                    }
+                    catch (Exception retryError)
+                    {
+                        RemoveCaptureSlot(hwndValue);
+                        Console.WriteLine("ERR " + retryError.GetType().Name + " " + retryError.Message.Replace('\r', ' ').Replace('\n', ' '));
+                    }
                 }
                 catch (Exception error)
                 {

@@ -6,7 +6,7 @@ const imageBlock = (id) => ({
   attachment: { attachmentId: id, mediaType: 'image/png', bytes: 100, width: 20, height: 10 },
 })
 
-function toolCall(seq, callId, name = 'computer') {
+function toolCall(seq, callId, name = 'win_pilot') {
   return { type: 'tool/call', seq, data: { turn: 1, step: 1, callId, name, arguments: '{}' } }
 }
 

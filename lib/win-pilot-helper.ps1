@@ -252,7 +252,18 @@ public static class WinPilotInputMonitor
   // user's input is not recorded, so turning it off never leaves a stale demand
   // for an observation behind.
   private static volatile bool ignoreUserInput;
-  public static void SetIgnoreUserInput(bool value) { ignoreUserInput = value; }
+  public static void SetIgnoreUserInput(bool value)
+  {
+    ignoreUserInput = value;
+    if (value)
+    {
+      lock (State)
+      {
+        requiresObservation = false;
+        Interrupted.Reset();
+      }
+    }
+  }
 
   private static void RecordInput(IntPtr extraInfo)
   {
@@ -435,14 +446,16 @@ public static class DshWin32
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string windowName);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(uint dwProcessId);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
   [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr h);
   [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool attach);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
-  [DllImport("user32.dll")] public static extern uint SendInput(uint n, INPUT[] inputs, int size);
+  [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] inputs, int size);
   [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
   [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
   [DllImport("user32.dll", SetLastError = true)] private static extern bool CloseDesktop(IntPtr desktop);
@@ -513,7 +526,10 @@ public static class DshWin32
     WinPilotInputMonitor.MarkDispatched();
     uint sent = SendInput(n, inputs, size);
     for (int j = 0; j < sent; j++) TrackInput(inputs[j]);
-    if (sent != n) throw new InvalidOperationException("input_dispatch_failed: SendInput did not deliver the complete input sequence");
+    if (sent != n) {
+      int err = Marshal.GetLastWin32Error();
+      throw new InvalidOperationException("input_dispatch_failed: SendInput delivered " + sent + "/" + n + " events (win32_error=" + err + "); if in Task Desktop, the child session input desktop may be detached — use UIA background actions or call task_desktop restart");
+    }
     return sent;
   }
   private static uint SendRelease(uint n, INPUT[] inputs, int size)
@@ -892,18 +908,28 @@ public static class DshWin32
     uint fgPid; uint fgTid = GetWindowThreadProcessId(f, out fgPid);
     uint curPid; uint curTid = GetWindowThreadProcessId(h, out curPid);
     uint myTid = GetCurrentThreadId();
-    bool ownAttached = false, targetAttached = false;
+    bool ownAttached = false, targetAttached = false, directAttached = false;
     try
     {
+      AllowSetForegroundWindow(0xFFFFFFFFu);
       if (myTid != 0 && fgTid != 0 && myTid != fgTid) ownAttached = AttachThreadInput(myTid, fgTid, true);
       if (fgTid != 0 && curTid != 0 && fgTid != curTid) targetAttached = AttachThreadInput(curTid, fgTid, true);
+      if (fgTid == 0 && myTid != 0 && curTid != 0 && myTid != curTid) directAttached = AttachThreadInput(myTid, curTid, true);
       WinPilotInputMonitor.Check();
       BringWindowToTop(h);
-      SetForegroundWindow(h);
+      if (!SetForegroundWindow(h) && GetForegroundWindow() == IntPtr.Zero) {
+        // Inside a child session with no foreground window (f == 0), a zero-delta
+        // self-tagged mouse move wakes Win32's foreground lock without moving the
+        // cursor or closing popups, allowing SwitchToThisWindow/SetForegroundWindow to succeed.
+        SendInput(1, new INPUT[] { MkMouse(0x0001, 0) }, Marshal.SizeOf(typeof(INPUT)));
+        SwitchToThisWindow(h, true);
+        SetForegroundWindow(h);
+      }
       SetFocus(h);
     }
     finally
     {
+      if (directAttached) AttachThreadInput(myTid, curTid, false);
       if (targetAttached) AttachThreadInput(curTid, fgTid, false);
       if (ownAttached) AttachThreadInput(myTid, fgTid, false);
     }
@@ -1013,11 +1039,11 @@ public static class DshWin32
       case "numpad7": return 0x67;
       case "numpad8": return 0x68;
       case "numpad9": return 0x69;
-      case "numpad_multiply": case "numpadmultiply": return 0x6A;
-      case "numpad_add": case "numpadadd": return 0x6B;
-      case "numpad_subtract": case "numpadsubtract": return 0x6D;
+      case "numpad_multiply": case "numpadmultiply": case "multiply": case "*": return 0x6A;
+      case "numpad_add": case "numpadadd": case "add": case "+": return 0x6B;
+      case "numpad_subtract": case "numpadsubtract": case "subtract": case "-": return 0x6D;
       case "numpad_decimal": case "numpaddecimal": return 0x6E;
-      case "numpad_divide": case "numpaddivide": return 0x6F;
+      case "numpad_divide": case "numpaddivide": case "divide": case "/": return 0x6F;
       // Shifted punctuation aliases so a keysym chord resolves to the
       // unshifted key that Shift then transforms.
       case "greater": return 0xBE;
@@ -2067,11 +2093,12 @@ function Test-SkeletonElement {
 }
 
 function Get-SubtreeElements {
-  param($Root, [int]$MaxDepth = 0, [int]$Limit = $script:MAX_ELEMENTS)
+  param($Root, [int]$MaxDepth = 0, [int]$Limit = $script:MAX_ELEMENTS, [switch]$CommonDialog)
   if ($MaxDepth -gt 0) {
     # Explorer-backed common dialogs can expose the entire Shell namespace as
-    # descendants. Walk only a few ControlView levels so filename, location,
-    # and action controls stay available without enumerating the filesystem.
+    # descendants. Walk ControlView levels up to MaxDepth while pruning deep
+    # Shell Tree/List subtrees (depth >= 3) so filename Edit (AutomationId=1001),
+    # location, and action controls stay available without enumerating the filesystem.
     # Skeleton mode also uses a shallow breadth-first walk so structural
     # landmarks and top-level controls are discovered without walking deep trees.
     $children = New-Object System.Collections.Generic.List[object]
@@ -2084,7 +2111,17 @@ function Get-SubtreeElements {
       $child = $walker.GetFirstChild($entry.element)
       while ($null -ne $child -and $children.Count -lt $Limit) {
         $children.Add($child)
-        $queue.Enqueue([PSCustomObject]@{ element = $child; depth = ([int]$entry.depth + 1) })
+        $nextDepth = [int]$entry.depth + 1
+        $pruneSubtree = $false
+        if ($CommonDialog -and $nextDepth -ge 3) {
+          try {
+            $ct = [string]$child.Current.ControlType.ProgrammaticName
+            if ($ct -eq 'ControlType.Tree' -or $ct -eq 'ControlType.List') { $pruneSubtree = $true }
+          } catch { }
+        }
+        if (-not $pruneSubtree) {
+          $queue.Enqueue([PSCustomObject]@{ element = $child; depth = $nextDepth })
+        }
         $child = $walker.GetNextSibling($child)
       }
     }
@@ -2147,7 +2184,8 @@ function Get-AccessibilityTree {
     [int]$MaxDepth = 0,
     [switch]$Skeleton,
     [string]$RootElementId = '',
-    $RootElement = $null
+    $RootElement = $null,
+    [switch]$CommonDialog
   )
   if ($MaxElements -le 0) { $MaxElements = 2000 }
   $aeRoot = $null
@@ -2176,7 +2214,7 @@ function Get-AccessibilityTree {
     if ($effectiveMaxDepth -le 0 -or $effectiveMaxDepth -gt 4) { $effectiveMaxDepth = 4 }
   }
   $collectLimit = if ($effectiveMaxDepth -gt 0) { [Math]::Min([Math]::Max($MaxElements * 4, 2000), 8000) } else { $MaxElements }
-  $children = Get-SubtreeElements -Root $aeRoot -MaxDepth $effectiveMaxDepth -Limit $collectLimit
+  $children = Get-SubtreeElements -Root $aeRoot -MaxDepth $effectiveMaxDepth -Limit $collectLimit -CommonDialog:$CommonDialog
   if ($null -eq $children) { $children = @() }
   $out = New-Object System.Collections.Generic.List[object]
   $seq = 0
@@ -3552,8 +3590,11 @@ function Do-AppState {
     if (-not $isCommonDialog) {
       $isCommonDialog = ([string]$win.Title -match '(?i)^(save as|save|open|另存为|保存|打开)(\s.*)?$')
     }
-    $treeDepth = if ($isCommonDialog) { 3 } else { 0 }
-    $tree = Get-AccessibilityTree $win.Hwnd -WinRect $win.Rect -MaxDepth $treeDepth -Skeleton:$Skeleton -RootElement $rootElement
+    # Windows 11 Save/Open common dialogs nest FileNameControlHost -> Pane/ComboBox [1001] -> Edit [1001]
+    # at depth 7-9; depth 6 truncated at the parent Pane [1001]. Walk to depth 10 while pruning
+    # Shell Tree/List containers (CommonDialog) so File Name Edit is always discovered quickly.
+    $treeDepth = if ($isCommonDialog) { 10 } else { 0 }
+    $tree = Get-AccessibilityTree $win.Hwnd -WinRect $win.Rect -MaxDepth $treeDepth -Skeleton:$Skeleton -RootElement $rootElement -CommonDialog:$isCommonDialog
     $wrappersSkipped = [int]$script:lastWrappersSkipped
     $bestCachedElements = $script:cachedElements
     $bestCachedIdentities = $script:cachedIdentities
@@ -3581,7 +3622,7 @@ function Do-AppState {
       $retryLimit = if ($tree.Count -eq 0) { 2 } else { 8 }
       for ($attempt = 0; $attempt -lt $retryLimit -and $needsStabilization; $attempt++) {
         Start-Sleep -Milliseconds 250
-        $retryTree = Get-AccessibilityTree $win.Hwnd -WinRect $win.Rect -MaxDepth $treeDepth -Skeleton:$Skeleton -RootElement $rootElement
+        $retryTree = Get-AccessibilityTree $win.Hwnd -WinRect $win.Rect -MaxDepth $treeDepth -Skeleton:$Skeleton -RootElement $rootElement -CommonDialog:$isCommonDialog
         if ($retryTree.Count -gt $tree.Count) {
           $tree = $retryTree
           $wrappersSkipped = [int]$script:lastWrappersSkipped
@@ -3974,11 +4015,15 @@ function Assert-ForegroundTarget {
     $diag = Get-ForegroundDiagnostics -TargetHwnd $Win.Hwnd -Attempts $attempts -ElapsedMs $sw.ElapsedMilliseconds -TimeoutMs $TimeoutMs
     $script:lastForegroundDiagnostics = $diag
     # SendInput has no HWND target. Continuing after a failed activation would
-    # deliver real input to whichever app the user is actually using.
-    throw ("foreground_activation_unconfirmed: target hwnd {0} did not become foreground after {1} attempts ({2}ms, reason={3}); foreground held by hwnd={4} pid={5} process='{6}' title='{7}' (session={8}, remote={9}); no real input was sent" -f `
+    # deliver real input to whichever app the user is actually using (or fail
+    # with SendInput=0 when the child session input desktop is detached).
+    $hint = if ($diag.reason -eq 'no_foreground_window_or_session_detached') {
+      '. The child session input desktop is detached — use UIA background actions (invoke/set_value) or call task_desktop restart instead of retrying SendInput.'
+    } else { '' }
+    throw ("foreground_activation_unconfirmed: target hwnd {0} did not become foreground after {1} attempts ({2}ms, reason={3}); foreground held by hwnd={4} pid={5} process='{6}' title='{7}' (session={8}, remote={9}); no real input was sent{10}" -f `
       $diag.target_hwnd, $diag.attempts, $diag.elapsed_ms, $diag.reason, `
       $diag.foreground_hwnd, $diag.foreground_pid, $diag.foreground_process, $diag.foreground_title, `
-      $diag.windows_session_id, $diag.is_remote_session)
+      $diag.windows_session_id, $diag.is_remote_session, $hint)
   }
   return $true
 }
@@ -5938,12 +5983,18 @@ function Invoke-ActionRequest {
       $iw = $ir - $ix; $ih = $ib - $iy
       if ($iw -lt 1 -or $ih -lt 1) { throw "screenshot: requested region does not intersect display $disp bounds" }
       $bmp = New-Object System.Drawing.Bitmap($iw, $ih)
-      $g = [System.Drawing.Graphics]::FromImage($bmp)
-      $g.CopyFromScreen($ix, $iy, 0, 0, (New-Object System.Drawing.Size($iw, $ih)))
-      $g.Dispose()
+      $g = $null
       $path = Join-Path $dir ("disp-{0}.png" -f ([guid]::NewGuid().ToString('N')))
-      $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
-      $bmp.Dispose()
+      try {
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.CopyFromScreen($ix, $iy, 0, 0, (New-Object System.Drawing.Size($iw, $ih)))
+        $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+      } catch {
+        throw "desktop_capture_unavailable: CopyFromScreen failed ($($_.Exception.Message)); the desktop session may be detaching or restarting — re-check task_desktop status and re-observe"
+      } finally {
+        if ($g) { $g.Dispose() }
+        if ($bmp) { $bmp.Dispose() }
+      }
       # ponytail: GUID disp files are unbounded — keep newest 50, same policy as shot-*.png
       Get-ChildItem $dir -Filter 'disp-*.png' -ea SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -Skip 50 | Remove-Item -Force -ea SilentlyContinue
       $result.path = $path

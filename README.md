@@ -1,17 +1,44 @@
 <p align="center">
-  <img src="./docs/readme/hero-en.svg" width="100%" alt="Win-Pilot v0.6.11 — Background-first Windows computer-use runtime for AI agents with zero-foreground UIA, occlusion-immune WGC capture, and an optional Task Desktop">
+  <img src="./docs/readme/hero-en.svg" width="100%" alt="Win-Pilot v0.7.0 — Background-first Windows computer-use runtime for AI agents with zero-foreground UIA, occlusion-immune WGC capture, and an optional Task Desktop">
 </p>
 
 <p align="center">
   <strong>English</strong> · <a href="./README.zh.md">中文</a>
   &nbsp;&nbsp;|&nbsp;&nbsp;
-  <img src="https://img.shields.io/badge/version-0.6.11-3B6EF6" alt="Version 0.6.11">
+  <img src="https://img.shields.io/badge/version-0.7.0-3B6EF6" alt="Version 0.7.0">
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-1C1B18" alt="Platform Windows 10/11 x64">
   <img src="https://img.shields.io/badge/node-%3E%3D22.12-15803D" alt="Node.js 22.12 or newer">
   <img src="https://img.shields.io/badge/license-MIT-6B675E" alt="MIT License">
 </p>
 
-**Win-Pilot** is an agent-neutral Windows computer-use runtime (primary integration: **DeepSeek Harness / DSH**). One unified `computer` tool serves Plugin, stdio MCP, JSON CLI, and native hosts identically.
+<!--
+  Demo slot — 1200×675 (16:9) GIF or MP4, keep it under 10 MB.
+  Worth recording: one Task Desktop round trip (AI works → Take over → Hand back),
+  or a click landing in a window that never came to the front.
+  To publish: save the recording as docs/readme/demo.gif, then replace this comment with a
+  centred image tag pointing at ./docs/readme/demo.gif — width="100%", and alt text naming
+  the action being shown (not "demo").
+-->
+
+Your agent can drive Windows without stealing your mouse. **Win-Pilot** dispatches UI Automation and Win32 input in the background, captures windows through WGC so nothing stacked on top can spoil the frame, and can move the whole job into an isolated **Task Desktop** that you take over and hand back on your own terms.
+
+One unified `computer` tool instead of dozens of separate ones, and a UIA tree pruned to the nodes that are named, valued, or actionable — so the action surface costs one tool's worth of context.
+
+```powershell
+npm install -g win-pilot@latest
+win-pilot install --agent claude   # or: codex | qoder | pi | dsh | mcp | cli
+```
+
+<p align="center">
+  <img src="./docs/readme/section-05-en.svg" width="100%" alt="05 · How it differs">
+</p>
+
+| | Pure-screenshot computer use | Dozens-of-tools Windows MCP | **Win-Pilot** |
+|---|---|---|---|
+| **What the agent sees per step** | A full-screen image, re-read every turn | Dozens of overlapping tool definitions | One `computer` tool; `skeleton` + `root_element_id` walk only the subtree you need |
+| **Your desktop while it works** | Cursor jumps, focus changes, keystrokes land wherever focus went | Same problem, more entry points | Background dispatch — focus never moves, your mouse and keyboard stay yours |
+| **A window covered by another** | Capture returns the window on top | Depends on the implementation | WGC window capture is occlusion-immune; `PrintWindow` fallback is flagged `stale_frame` |
+| **Handing a task to a human** | Share the desktop and hope | Rarely modelled | Task Desktop: AI view-only → **Take over** → **Hand back**, nothing implicit in between |
 
 <p align="center">
   <img src="./docs/readme/section-01-en.svg" width="100%" alt="01 · Quick Start">
@@ -22,12 +49,14 @@ Ask your Windows agent to install and verify via [`AGENT_INSTALL.md`](https://ra
 ```powershell
 npm install -g win-pilot@latest
 win-pilot install --agent codex   # or: claude | qoder | pi | dsh | mcp | cli
-win-pilot doctor --probe          # expects version 0.6.11, win32, all required checks ok
+win-pilot doctor --probe          # expects version 0.7.0, win32, all required checks ok
 ```
 
 ```json
 { "mcpServers": { "win-pilot": { "command": "win-pilot", "args": ["mcp"] } } }
 ```
+
+**Compatible with**: Claude Code · Codex · Qoder · Pi · DeepSeek Harness (DSH) · any stdio MCP client · JSON CLI · Agent Plugins.
 
 <p align="center">
   <img src="./docs/readme/section-02-en.svg" width="100%" alt="02 · Architecture">
@@ -118,8 +147,9 @@ Preferences: `overlay` (`true`), `statusPill` (`true`), `browserHeadlessDefault`
 </details>
 
 <details>
-<summary><strong>Release History (v0.3.0 – v0.6.11)</strong></summary>
+<summary><strong>Release History (v0.3.0 – v0.7.0)</strong></summary>
 
+- **v0.7.0**: Renamed MCP/host tool from `computer` to `win_pilot`; 100x+ Rust native engine (`win-pilot-helper.exe`) for sub-millisecond window/display/input/clipboard fast paths; `#32770` Save/Open common dialog depth-10 traversal with Shell Tree/List pruning exposing File Name `Edit` (`set_value`); WGC `ResetDevice()` self-healing; Rust `WIN_PILOT_SELF_TAG` parity & Task Desktop `ignore_user_input` anti-wedge; `batch` top-level error reporting; 3s `remote_yield` watchdog debounce; unified warm-studio UI with native Win32 caption drag, inline floating-window action status, 38px header collapse (preventing RDP minimize input detach), and main-desktop-only compact status pill; arithmetic key aliases (`*`/`+`/`-`/`/`); 600+ property-based regression tests.
 - **v0.6.11**: `available_actions` on every observed element, Chromium/Electron anonymous wrapper skipping (`wrappers_skipped`), `skeleton` + `root_element_id` subtree drill-down, unified `npm run verify` CI gate, redesigned bilingual README.
 - **v0.6.10**: ~1s Task Desktop remote auto-yield (`SessionWatchdog`), 5m idle auto-reclaim, `SessionProbe` null-protocol guard, clean `idle` reset.
 - **v0.6.9**: Zero-foreground `perform_secondary_action`, `available_actions` + Chromium wrapper pruning, `skeleton` / `root_element_id`, stable `element_id`, 300s TTL, `stale_frame` marking.

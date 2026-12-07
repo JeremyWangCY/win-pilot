@@ -107,7 +107,7 @@ assert.ok(
 
 // 3. Verification: unchunked set_value and direct execution of type without chunking
 const tool = defineComputerTool((def) => def)
-assert.equal(tool.name, 'computer')
+assert.equal(tool.name, 'win_pilot')
 assert.equal(typeof tool.execute, 'function')
 
 // Verify set_value is NEVER chunked, even with large values (>6000 chars)

@@ -1,11 +1,11 @@
 ---
 name: win-pilot
-description: Operate Windows desktop applications and Win-Pilot-owned Chromium sessions through the computer tool or win-pilot CLI. Use for visual, UI Automation, window-management, and browser interaction tasks on Windows.
+description: Operate Windows desktop applications and Win-Pilot-owned Chromium sessions through the win_pilot tool or win-pilot CLI. Use for visual, UI Automation, window-management, and browser interaction tasks on Windows.
 ---
 
 # Win-Pilot Computer Use
 
-Use the `computer` tool when the host exposes it. Otherwise call the CLI with a complete JSON request:
+Use the `win_pilot` tool when the host exposes it. Otherwise call the CLI with a complete JSON request:
 
 ```powershell
 '{"action":"list_apps"}' | win-pilot request --payload - --json

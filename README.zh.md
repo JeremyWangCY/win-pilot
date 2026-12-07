@@ -1,17 +1,43 @@
 <p align="center">
-  <img src="./docs/readme/hero-zh.svg" width="100%" alt="Win-Pilot v0.6.11 — 面向 AI Agent 的后台优先 Windows 电脑操控运行时，支持零抢焦 UIA、遮挡免疫 WGC 截屏与可控独立任务桌面">
+  <img src="./docs/readme/hero-zh.svg" width="100%" alt="Win-Pilot v0.7.0 — 面向 AI Agent 的后台优先 Windows 电脑操控运行时，支持零抢焦 UIA、遮挡免疫 WGC 截屏与可控独立任务桌面">
 </p>
 
 <p align="center">
   <a href="./README.md">English</a> · <strong>中文</strong>
   &nbsp;&nbsp;|&nbsp;&nbsp;
-  <img src="https://img.shields.io/badge/version-0.6.11-3B6EF6" alt="版本 0.6.11">
+  <img src="https://img.shields.io/badge/version-0.7.0-3B6EF6" alt="版本 0.7.0">
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-1C1B18" alt="支持 Windows 10/11 x64">
   <img src="https://img.shields.io/badge/node-%3E%3D22.12-15803D" alt="Node.js 22.12 或更高版本">
   <img src="https://img.shields.io/badge/license-MIT-6B675E" alt="MIT 许可证">
 </p>
 
-**Win-Pilot** 是面向多 Agent 的 Windows 电脑操控运行时（优先适配 **DeepSeek Harness / DSH**）。统一的 `computer` 工具让插件、stdio MCP、JSON CLI 与原生宿主共享同一行为语义。
+<!--
+  演示位 — 建议 1200×675（16:9）的 GIF 或 MP4，控制在 10 MB 以内。
+  值得录的一段：独立任务桌面走一轮完整交接（AI 执行 → 接管 → 交还托管），
+  或者一次点击落在始终没被切到前台的那个窗口里。
+  要上线时：把录屏存成 docs/readme/demo.gif，再把这段注释换成指向 ./docs/readme/demo.gif
+  的居中图片标签，宽度 100%，alt 写清画面里在做什么（不要只写「演示」）。
+-->
+
+Agent 操作 Windows，不必抢走你的鼠标。**Win-Pilot** 在后台派发 UI Automation 与 Win32 输入，用 WGC 按窗截屏，上层盖了什么都截得干净，还能把整个任务搬进独立的**任务桌面**，什么时候接管、什么时候交还，由你说了算。
+
+对外只暴露一个统一的 `computer` 工具，不是数十个各自为政的工具；UIA 树只留下具名、带值、可交互的节点，把操作面的上下文压到一个工具的量级。
+
+```powershell
+npm install -g win-pilot@latest
+win-pilot install --agent claude   # 可选：codex | qoder | pi | dsh | mcp | cli
+```
+
+<p align="center">
+  <img src="./docs/readme/section-05-zh.svg" width="100%" alt="05 · 与常见做法的差别">
+</p>
+
+| | 纯截图式电脑操控 | 数十个工具的 Windows MCP | **Win-Pilot** |
+|---|---|---|---|
+| **每步喂给模型的东西** | 一张全屏截图，每轮重读 | 几十个互相重叠的工具定义 | 一个 `computer` 工具；`skeleton` + `root_element_id` 只走需要的那棵子树 |
+| **它干活时你的桌面** | 指针乱跳、焦点被抢、按键落到别的窗口 | 同样的问题，入口还更多 | 后台派发，焦点全程不动，鼠标键盘仍是你的 |
+| **目标窗口被盖住时** | 截回来的是上层窗口 | 视实现而定 | WGC 按窗截屏不受遮挡影响；回退 `PrintWindow` 会标 `stale_frame` |
+| **把任务交给人接手** | 共享桌面，其余靠运气 | 多数没有建模 | 任务桌面：AI 只可查看 → **接管** → **交还托管**，中间没有隐式状态 |
 
 <p align="center">
   <img src="./docs/readme/section-01-zh.svg" width="100%" alt="01 · 快速开始">
@@ -22,12 +48,14 @@
 ```powershell
 npm install -g win-pilot@latest
 win-pilot install --agent codex   # 可选：claude | qoder | pi | dsh | mcp | cli
-win-pilot doctor --probe          # 预期版本 0.6.11、平台 win32、全部必要检查 ok
+win-pilot doctor --probe          # 预期版本 0.7.0、平台 win32、全部必要检查 ok
 ```
 
 ```json
 { "mcpServers": { "win-pilot": { "command": "win-pilot", "args": ["mcp"] } } }
 ```
+
+**已适配**：Claude Code · Codex · Qoder · Pi · DeepSeek Harness（DSH）· 任意 stdio MCP 客户端 · JSON CLI · Agent Plugin。
 
 <p align="center">
   <img src="./docs/readme/section-02-zh.svg" width="100%" alt="02 · 三通道架构">
@@ -118,8 +146,9 @@ win-pilot config reset                        # 恢复全部默认
 </details>
 
 <details>
-<summary><strong>历史版本演进（v0.3.0 – v0.6.11）</strong></summary>
+<summary><strong>历史版本演进（v0.3.0 – v0.7.0）</strong></summary>
 
+- **v0.7.0**：工具名从 `computer` 正式更名为 `win_pilot`；引入 Rust 原生引擎（`win-pilot-helper.exe`）实现百倍提速；`#32770` 保存/打开框深度 10 遍历与 Shell 树/列表剪枝直达文件名 `Edit`（支持 `set_value`）；WGC `ResetDevice()` 异常自愈；Rust `WIN_PILOT_SELF_TAG` 对齐与独立桌面防 `observation_required` 门闩卡死；`batch` 顶层错误透出；远控 3 秒防抖；悬浮窗与顶部药丸统一暖白配色、原生 Win32 跟手拖动、独立桌面无顶部药丸（动作内嵌悬浮窗标题栏）及 38px 折叠防 RDP 最小化断连；补齐 `*`/`+`/`-`/`/` 键名别名与 600+ 属性回归测试。
 - **v0.6.11**：观测节点直接标注 `available_actions`、Chromium/Electron 匿名空壳容器折叠（`wrappers_skipped`）、`skeleton` + `root_element_id` 子树下钻、统一 `npm run verify` 门禁与双语 README 重制。
 - **v0.6.10**：独立任务桌面约 1 秒远控自动让出（`SessionWatchdog`）、5 分钟空闲自动回收、`SessionProbe` 空协议防护与干净重置 `idle`。
 - **v0.6.9**：零抢焦 `perform_secondary_action`、`available_actions` 与 Chromium 包装跳过、`skeleton` / `root_element_id`、稳定 `element_id`、300s TTL 与 `stale_frame` 标记。

@@ -19,3 +19,5 @@ lib/wgc/*.json
 # local scratch and must never be published.
 reports/
 artifacts/
+
+native/helper-rs/target/

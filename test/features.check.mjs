@@ -46,7 +46,7 @@ try {
 
 // 1. defineComputerTool schema assertions
 const tool = defineComputerTool((def) => def)
-assert.equal(tool.name, 'computer')
+assert.equal(tool.name, 'win_pilot')
 const params = tool.parameters.properties
 
 const expectedActions = [

@@ -164,7 +164,18 @@ public static class WinPilotInputMonitor
   // user's input is not recorded, so turning it off never leaves a stale demand
   // for an observation behind.
   private static volatile bool ignoreUserInput;
-  public static void SetIgnoreUserInput(bool value) { ignoreUserInput = value; }
+  public static void SetIgnoreUserInput(bool value)
+  {
+    ignoreUserInput = value;
+    if (value)
+    {
+      lock (State)
+      {
+        requiresObservation = false;
+        Interrupted.Reset();
+      }
+    }
+  }
 
   private static void RecordInput(IntPtr extraInfo)
   {

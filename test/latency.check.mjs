@@ -63,6 +63,8 @@ assert.ok(
 const { runAction } = await import('../lib/index.js')
 assert.equal(typeof runAction, 'function', 'runAction one-shot path must stay exported')
 
+// This test specifically verifies the PowerShell -Server daemon fallback contract.
+process.env.WIN_PILOT_FORCE_PS_HELPER = '1'
 const tool = defineComputerTool((d) => d)
 
 // Count live -Server helper processes spawned by THIS test process.

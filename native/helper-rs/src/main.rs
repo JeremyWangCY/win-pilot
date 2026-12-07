@@ -1,0 +1,499 @@
+mod capture;
+mod input;
+mod uia;
+mod win32;
+
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::io::{self, BufRead, Write};
+use std::time::Duration;
+use uia::UiaEngine;
+
+fn get_str<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(|x| x.as_str())
+}
+
+fn get_i64(v: &Value, key: &str) -> Option<i64> {
+    v.get(key).and_then(|x| {
+        x.as_i64()
+            .or_else(|| x.as_str().and_then(|s| s.parse::<i64>().ok()))
+    })
+}
+
+fn get_bool(v: &Value, key: &str, default: bool) -> bool {
+    v.get(key).and_then(|x| x.as_bool()).unwrap_or(default)
+}
+
+fn dispatch(engine: &mut Option<UiaEngine>, req: &Value) -> Value {
+    let action = get_str(req, "action").unwrap_or("");
+    let mut reply = match action {
+        "list_apps" => {
+            let wins = win32::enum_windows();
+            let mut by_app: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+            for w in &wins {
+                let key = if w.process_name.is_empty() {
+                    format!("pid:{}", w.pid)
+                } else {
+                    w.process_name.clone()
+                };
+                by_app.entry(key).or_default().push(w.to_json());
+            }
+            let apps: Vec<Value> = by_app
+                .into_iter()
+                .map(|(app, windows)| {
+                    let first = windows.first().cloned().unwrap_or(Value::Null);
+                    json!({
+                        "app": app,
+                        "process_name": app,
+                        "hwnd": first.get("hwnd").cloned().unwrap_or(Value::Null),
+                        "pid": first.get("pid").cloned().unwrap_or(Value::Null),
+                        "title": first.get("title").cloned().unwrap_or(Value::Null),
+                        "window_count": windows.len(),
+                        "windows": windows,
+                    })
+                })
+                .collect();
+            let app_count = apps.len();
+            let win_count = wins.len();
+            json!({
+                "ok": true,
+                "engine": "rust_native",
+                "apps": apps,
+                "message": format!("Found {app_count} apps / {win_count} windows")
+            })
+        }
+        "list_windows" => {
+            let app = get_str(req, "app");
+            let wins = win32::filter_windows(app);
+            let list: Vec<Value> = wins.iter().map(|w| w.to_json()).collect();
+            let count = list.len();
+            json!({
+                "ok": true,
+                "engine": "rust_native",
+                "windows": list,
+                "count": count,
+                "window_count": count,
+                "message": format!("Found {count} window(s)")
+            })
+        }
+        "get_window" => {
+            let app = get_str(req, "app");
+            let hwnd = get_i64(req, "hwnd");
+            let idx = get_i64(req, "window_index").unwrap_or(0).max(0) as usize;
+            match win32::resolve_target_window(app, hwnd, idx) {
+                Ok(w) => {
+                    let wj = w.to_json();
+                    json!({
+                        "ok": true,
+                        "engine": "rust_native",
+                        "window": wj,
+                        "hwnd": w.hwnd,
+                        "title": w.title,
+                        "pid": w.pid,
+                        "process_name": w.process_name,
+                        "rect": w.rect,
+                        "minimized": w.minimized,
+                        "message": format!("Window metadata for '{}' (hwnd={}, pid={})", w.title, w.hwnd, w.pid)
+                    })
+                }
+                Err(msg) => {
+                    let code = msg.split(':').next().unwrap_or("window_not_found");
+                    json!({
+                        "ok": false,
+                        "error_code": code,
+                        "outcome": "not_executed",
+                        "message": msg
+                    })
+                }
+            }
+        }
+        "list_displays" => win32::list_displays(),
+        "cursor_position" => win32::cursor_position(),
+        "read_clipboard" => input::read_clipboard(),
+        "screenshot" => {
+            let has_win = get_str(req, "app").is_some() || get_i64(req, "hwnd").is_some();
+            if has_win {
+                let app = get_str(req, "app");
+                let hwnd = get_i64(req, "hwnd");
+                let idx = get_i64(req, "window_index").unwrap_or(0).max(0) as usize;
+                match win32::resolve_target_window(app, hwnd, idx) {
+                    Ok(w) => {
+                        let shot = capture::capture_window(&w);
+                        if shot.get("path").and_then(|v| v.as_str()).is_some() {
+                            json!({
+                                "ok": true,
+                                "engine": "rust_native",
+                                "path": shot["path"],
+                                "screenshot_id": shot["screenshot_id"],
+                                "width": shot["width"],
+                                "height": shot["height"],
+                                "screenshot": shot,
+                                "window": w.to_json(),
+                                "message": format!("Captured window '{}'", w.title)
+                            })
+                        } else {
+                            json!({
+                                "ok": false,
+                                "error_code": "unsupported_native_action",
+                                "outcome": "not_executed",
+                                "message": "native PrintWindow blank; fall back to WGC"
+                            })
+                        }
+                    }
+                    Err(msg) => {
+                        let code = msg.split(':').next().unwrap_or("window_not_found");
+                        json!({ "ok": false, "error_code": code, "outcome": "not_executed", "message": msg })
+                    }
+                }
+            } else {
+                capture::capture_screen()
+            }
+        }
+        "press_key" => {
+            let key = get_str(req, "key").unwrap_or("");
+            let mods = get_str(req, "modifiers").unwrap_or("");
+            let dispatch_mode = get_str(req, "dispatch").unwrap_or("background");
+            let timeout = get_i64(req, "activation_timeout_ms").unwrap_or(1000).max(150) as u64;
+            let win_res = if get_str(req, "app").is_some() || get_i64(req, "hwnd").is_some() {
+                let idx = get_i64(req, "window_index").unwrap_or(0).max(0) as usize;
+                match win32::resolve_target_window(get_str(req, "app"), get_i64(req, "hwnd"), idx) {
+                    Ok(w) => Some(w),
+                    Err(msg) => {
+                        let code = msg.split(':').next().unwrap_or("window_not_found");
+                        return json!({ "ok": false, "action": action, "error_code": code, "outcome": "not_executed", "message": msg });
+                    }
+                }
+            } else {
+                None
+            };
+            input::press_key(win_res.as_ref(), key, mods, dispatch_mode, timeout)
+        }
+        "type_text" => {
+            let text = get_str(req, "text").unwrap_or("");
+            let dispatch_mode = get_str(req, "dispatch").unwrap_or("background");
+            let timeout = get_i64(req, "activation_timeout_ms").unwrap_or(1000).max(150) as u64;
+            let win_res = if get_str(req, "app").is_some() || get_i64(req, "hwnd").is_some() {
+                let idx = get_i64(req, "window_index").unwrap_or(0).max(0) as usize;
+                match win32::resolve_target_window(get_str(req, "app"), get_i64(req, "hwnd"), idx) {
+                    Ok(w) => Some(w),
+                    Err(msg) => {
+                        let code = msg.split(':').next().unwrap_or("window_not_found");
+                        return json!({ "ok": false, "action": action, "error_code": code, "outcome": "not_executed", "message": msg });
+                    }
+                }
+            } else {
+                None
+            };
+            input::type_text(win_res.as_ref(), text, dispatch_mode, timeout)
+        }
+        "scroll" => {
+            let dir = get_str(req, "direction").unwrap_or("down");
+            let amount = get_i64(req, "amount").unwrap_or(3).max(1) as i32;
+            let dispatch_mode = get_str(req, "dispatch").unwrap_or("background");
+            let timeout = get_i64(req, "activation_timeout_ms").unwrap_or(1000).max(150) as u64;
+            let raw_x = get_i64(req, "x").unwrap_or(0) as i32;
+            let raw_y = get_i64(req, "y").unwrap_or(0) as i32;
+            let win_res = if get_str(req, "app").is_some() || get_i64(req, "hwnd").is_some() {
+                let idx = get_i64(req, "window_index").unwrap_or(0).max(0) as usize;
+                match win32::resolve_target_window(get_str(req, "app"), get_i64(req, "hwnd"), idx) {
+                    Ok(w) => Some(w),
+                    Err(msg) => {
+                        let code = msg.split(':').next().unwrap_or("window_not_found");
+                        return json!({ "ok": false, "action": action, "error_code": code, "outcome": "not_executed", "message": msg });
+                    }
+                }
+            } else {
+                None
+            };
+            let (sx, sy) = if let Some(w) = &win_res {
+                (w.rect.x + raw_x, w.rect.y + raw_y)
+            } else {
+                (raw_x, raw_y)
+            };
+            input::scroll(win_res.as_ref(), sx, sy, dir, amount, dispatch_mode, timeout)
+        }
+        "activate_window" => {
+            let app = get_str(req, "app");
+            let hwnd = get_i64(req, "hwnd");
+            let idx = get_i64(req, "window_index").unwrap_or(0).max(0) as usize;
+            let timeout = get_i64(req, "activation_timeout_ms").unwrap_or(1000).max(150) as u64;
+            match win32::resolve_target_window(app, hwnd, idx) {
+                Ok(w) => win32::activate_window(&w, timeout),
+                Err(msg) => {
+                    let code = msg.split(':').next().unwrap_or("window_not_found");
+                    json!({ "ok": false, "error_code": code, "outcome": "not_executed", "message": msg })
+                }
+            }
+        }
+        "minimize_window" => {
+            let app = get_str(req, "app");
+            let hwnd = get_i64(req, "hwnd");
+            let idx = get_i64(req, "window_index").unwrap_or(0).max(0) as usize;
+            match win32::resolve_target_window(app, hwnd, idx) {
+                Ok(w) => win32::minimize_window(&w),
+                Err(msg) => {
+                    let code = msg.split(':').next().unwrap_or("window_not_found");
+                    json!({ "ok": false, "error_code": code, "outcome": "not_executed", "message": msg })
+                }
+            }
+        }
+        "close_window" => {
+            let app = get_str(req, "app");
+            let hwnd = get_i64(req, "hwnd");
+            let idx = get_i64(req, "window_index").unwrap_or(0).max(0) as usize;
+            match win32::resolve_target_window(app, hwnd, idx) {
+                Ok(w) => win32::close_window(&w),
+                Err(msg) => {
+                    let code = msg.split(':').next().unwrap_or("window_not_found");
+                    json!({ "ok": false, "error_code": code, "outcome": "not_executed", "message": msg })
+                }
+            }
+        }
+        "wait" => {
+            let dur = req
+                .get("duration_s")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(1.0)
+                .clamp(0.0, 30.0);
+            if dur > 0.0 {
+                std::thread::sleep(Duration::from_secs_f64(dur));
+            }
+            json!({
+                "ok": true,
+                "duration_s": dur,
+                "message": format!("Waited {dur} second(s)")
+            })
+        }
+        "get_window_state" => {
+            let app = get_str(req, "app");
+            let hwnd = get_i64(req, "hwnd");
+            let idx = get_i64(req, "window_index").unwrap_or(0).max(0) as usize;
+            let csid = get_str(req, "control_session_id").unwrap_or("");
+            let include_text = get_bool(req, "include_text", true);
+            let skeleton = get_bool(req, "skeleton", false);
+            let root_eid = get_str(req, "root_element_id");
+            match win32::resolve_target_window(app, hwnd, idx) {
+                Ok(w) => {
+                    if engine.is_none() {
+                        match UiaEngine::new() {
+                            Ok(e) => *engine = Some(e),
+                            Err(msg) => {
+                                return json!({ "ok": false, "action": action, "error_code": "uia_init_failed", "message": msg });
+                            }
+                        }
+                    }
+                    engine
+                        .as_mut()
+                        .unwrap()
+                        .get_window_state(&w, csid, include_text, skeleton, root_eid)
+                }
+                Err(msg) => {
+                    let code = msg.split(':').next().unwrap_or("window_not_found");
+                    json!({ "ok": false, "error_code": code, "outcome": "not_executed", "message": msg })
+                }
+            }
+        }
+        "click" => {
+            let app = get_str(req, "app");
+            let hwnd = get_i64(req, "hwnd");
+            let idx = get_i64(req, "window_index").unwrap_or(0).max(0) as usize;
+            let csid = get_str(req, "control_session_id").unwrap_or("");
+            let snap_id = get_str(req, "snapshot_id");
+            let elem_idx = get_i64(req, "element")
+                .or_else(|| get_i64(req, "element_index"))
+                .map(|v| v as i32);
+            let elem_id = get_str(req, "element_id");
+            let button = get_str(req, "button").unwrap_or("left");
+            let click_count = get_i64(req, "click_count").unwrap_or(1).clamp(1, 3) as u32;
+            let dispatch_mode = get_str(req, "dispatch").unwrap_or("background");
+            let timeout = get_i64(req, "activation_timeout_ms").unwrap_or(1000).max(150) as u64;
+            match win32::resolve_target_window(app, hwnd, idx) {
+                Ok(w) => {
+                    if engine.is_none() {
+                        match UiaEngine::new() {
+                            Ok(e) => *engine = Some(e),
+                            Err(msg) => {
+                                return json!({ "ok": false, "action": action, "error_code": "uia_init_failed", "message": msg });
+                            }
+                        }
+                    }
+                    engine.as_mut().unwrap().click_element(
+                        &w,
+                        csid,
+                        snap_id,
+                        elem_idx,
+                        elem_id,
+                        button,
+                        click_count,
+                        dispatch_mode,
+                        timeout,
+                    )
+                }
+                Err(msg) => {
+                    let code = msg.split(':').next().unwrap_or("window_not_found");
+                    json!({ "ok": false, "error_code": code, "outcome": "not_executed", "message": msg })
+                }
+            }
+        }
+        "perform_secondary_action" => {
+            let app = get_str(req, "app");
+            let hwnd = get_i64(req, "hwnd");
+            let idx = get_i64(req, "window_index").unwrap_or(0).max(0) as usize;
+            let csid = get_str(req, "control_session_id").unwrap_or("");
+            let snap_id = get_str(req, "snapshot_id");
+            let elem_idx = get_i64(req, "element")
+                .or_else(|| get_i64(req, "element_index"))
+                .map(|v| v as i32);
+            let elem_id = get_str(req, "element_id");
+            let sec = get_str(req, "secondary_action")
+                .or_else(|| get_str(req, "perform"))
+                .unwrap_or("");
+            match win32::resolve_target_window(app, hwnd, idx) {
+                Ok(w) => {
+                    if engine.is_none() {
+                        match UiaEngine::new() {
+                            Ok(e) => *engine = Some(e),
+                            Err(msg) => {
+                                return json!({ "ok": false, "action": action, "error_code": "uia_init_failed", "message": msg });
+                            }
+                        }
+                    }
+                    engine
+                        .as_mut()
+                        .unwrap()
+                        .perform_secondary_action(&w, csid, snap_id, elem_idx, elem_id, sec)
+                }
+                Err(msg) => {
+                    let code = msg.split(':').next().unwrap_or("window_not_found");
+                    json!({ "ok": false, "error_code": code, "outcome": "not_executed", "message": msg })
+                }
+            }
+        }
+        "set_value" => {
+            let app = get_str(req, "app");
+            let hwnd = get_i64(req, "hwnd");
+            let idx = get_i64(req, "window_index").unwrap_or(0).max(0) as usize;
+            let csid = get_str(req, "control_session_id").unwrap_or("");
+            let snap_id = get_str(req, "snapshot_id");
+            let elem_idx = get_i64(req, "element")
+                .or_else(|| get_i64(req, "element_index"))
+                .map(|v| v as i32);
+            let elem_id = get_str(req, "element_id");
+            let value = get_str(req, "value").unwrap_or("");
+            match win32::resolve_target_window(app, hwnd, idx) {
+                Ok(w) => {
+                    if engine.is_none() {
+                        match UiaEngine::new() {
+                            Ok(e) => *engine = Some(e),
+                            Err(msg) => {
+                                return json!({ "ok": false, "action": action, "error_code": "uia_init_failed", "message": msg });
+                            }
+                        }
+                    }
+                    engine
+                        .as_mut()
+                        .unwrap()
+                        .set_value(&w, csid, snap_id, elem_idx, elem_id, value)
+                }
+                Err(msg) => {
+                    let code = msg.split(':').next().unwrap_or("window_not_found");
+                    json!({ "ok": false, "error_code": code, "outcome": "not_executed", "message": msg })
+                }
+            }
+        }
+        "clear_snapshot" => {
+            if let Some(e) = engine.as_mut() {
+                e.clear_snapshot();
+            }
+            json!({ "ok": true })
+        }
+        "owns_snapshot" => {
+            let sid = get_str(req, "snapshot_id").unwrap_or("");
+            let owns = engine
+                .as_ref()
+                .map(|e| e.owns_snapshot(sid))
+                .unwrap_or(false);
+            json!({ "ok": true, "owns": owns })
+        }
+        "stop" => {
+            if let Some(e) = engine.as_mut() {
+                e.clear_snapshot();
+            }
+            json!({ "ok": true, "message": "Native helper stopped cleanly" })
+        }
+        _ => json!({
+            "ok": false,
+            "error_code": "unsupported_native_action",
+            "outcome": "not_executed",
+            "message": format!("Action '{action}' is not handled by native helper")
+        }),
+    };
+
+    if let Some(obj) = reply.as_object_mut() {
+        obj.entry("action").or_insert_with(|| json!(action));
+        if let Some(id) = req.get("id") {
+            obj.insert("id".to_string(), id.clone());
+        }
+    }
+    reply
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let is_server = args.iter().any(|a| a == "--server" || a == "-Server");
+
+    let mut engine: Option<UiaEngine> = None;
+
+    if is_server {
+        let stdin = io::stdin();
+        let stdout = io::stdout();
+        let mut out = io::BufWriter::new(stdout.lock());
+        for line in stdin.lock().lines() {
+            let Ok(text) = line else { break };
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let reply = match serde_json::from_str::<Value>(trimmed) {
+                Ok(req) if req.get("action").and_then(|a| a.as_str()).is_some() => {
+                    dispatch(&mut engine, &req)
+                }
+                _ => json!({ "id": 0, "ok": false, "action": "", "message": "invalid request" }),
+            };
+            let _ = serde_json::to_writer(&mut out, &reply);
+            let _ = out.write_all(b"\n");
+            let _ = out.flush();
+        }
+        return;
+    }
+
+    // One-shot CLI mode: --action <name> [--payload <json>]
+    let mut action = String::new();
+    let mut payload_str = String::new();
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--action" | "-Action" if i + 1 < args.len() => {
+                action = args[i + 1].clone();
+                i += 2;
+            }
+            "--payload" | "-PayloadJson" if i + 1 < args.len() => {
+                payload_str = args[i + 1].clone();
+                i += 2;
+            }
+            _ => i += 1,
+        }
+    }
+    let mut req = if !payload_str.is_empty() {
+        serde_json::from_str::<Value>(&payload_str).unwrap_or_else(|_| json!({}))
+    } else {
+        json!({})
+    };
+    if !action.is_empty() {
+        if let Some(obj) = req.as_object_mut() {
+            obj.insert("action".to_string(), json!(action));
+        }
+    }
+    let reply = dispatch(&mut engine, &req);
+    println!("{}", serde_json::to_string(&reply).unwrap_or_default());
+}

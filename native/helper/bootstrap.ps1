@@ -164,14 +164,16 @@ public static class DshWin32
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string windowName);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(uint dwProcessId);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
   [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr h);
   [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool attach);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
-  [DllImport("user32.dll")] public static extern uint SendInput(uint n, INPUT[] inputs, int size);
+  [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] inputs, int size);
   [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
   [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
   [DllImport("user32.dll", SetLastError = true)] private static extern bool CloseDesktop(IntPtr desktop);
@@ -242,7 +244,10 @@ public static class DshWin32
     WinPilotInputMonitor.MarkDispatched();
     uint sent = SendInput(n, inputs, size);
     for (int j = 0; j < sent; j++) TrackInput(inputs[j]);
-    if (sent != n) throw new InvalidOperationException("input_dispatch_failed: SendInput did not deliver the complete input sequence");
+    if (sent != n) {
+      int err = Marshal.GetLastWin32Error();
+      throw new InvalidOperationException("input_dispatch_failed: SendInput delivered " + sent + "/" + n + " events (win32_error=" + err + "); if in Task Desktop, the child session input desktop may be detached — use UIA background actions or call task_desktop restart");
+    }
     return sent;
   }
   private static uint SendRelease(uint n, INPUT[] inputs, int size)
@@ -621,18 +626,28 @@ public static class DshWin32
     uint fgPid; uint fgTid = GetWindowThreadProcessId(f, out fgPid);
     uint curPid; uint curTid = GetWindowThreadProcessId(h, out curPid);
     uint myTid = GetCurrentThreadId();
-    bool ownAttached = false, targetAttached = false;
+    bool ownAttached = false, targetAttached = false, directAttached = false;
     try
     {
+      AllowSetForegroundWindow(0xFFFFFFFFu);
       if (myTid != 0 && fgTid != 0 && myTid != fgTid) ownAttached = AttachThreadInput(myTid, fgTid, true);
       if (fgTid != 0 && curTid != 0 && fgTid != curTid) targetAttached = AttachThreadInput(curTid, fgTid, true);
+      if (fgTid == 0 && myTid != 0 && curTid != 0 && myTid != curTid) directAttached = AttachThreadInput(myTid, curTid, true);
       WinPilotInputMonitor.Check();
       BringWindowToTop(h);
-      SetForegroundWindow(h);
+      if (!SetForegroundWindow(h) && GetForegroundWindow() == IntPtr.Zero) {
+        // Inside a child session with no foreground window (f == 0), a zero-delta
+        // self-tagged mouse move wakes Win32's foreground lock without moving the
+        // cursor or closing popups, allowing SwitchToThisWindow/SetForegroundWindow to succeed.
+        SendInput(1, new INPUT[] { MkMouse(0x0001, 0) }, Marshal.SizeOf(typeof(INPUT)));
+        SwitchToThisWindow(h, true);
+        SetForegroundWindow(h);
+      }
       SetFocus(h);
     }
     finally
     {
+      if (directAttached) AttachThreadInput(myTid, curTid, false);
       if (targetAttached) AttachThreadInput(curTid, fgTid, false);
       if (ownAttached) AttachThreadInput(myTid, fgTid, false);
     }
@@ -742,11 +757,11 @@ public static class DshWin32
       case "numpad7": return 0x67;
       case "numpad8": return 0x68;
       case "numpad9": return 0x69;
-      case "numpad_multiply": case "numpadmultiply": return 0x6A;
-      case "numpad_add": case "numpadadd": return 0x6B;
-      case "numpad_subtract": case "numpadsubtract": return 0x6D;
+      case "numpad_multiply": case "numpadmultiply": case "multiply": case "*": return 0x6A;
+      case "numpad_add": case "numpadadd": case "add": case "+": return 0x6B;
+      case "numpad_subtract": case "numpadsubtract": case "subtract": case "-": return 0x6D;
       case "numpad_decimal": case "numpaddecimal": return 0x6E;
-      case "numpad_divide": case "numpaddivide": return 0x6F;
+      case "numpad_divide": case "numpaddivide": case "divide": case "/": return 0x6F;
       // Shifted punctuation aliases so a keysym chord resolves to the
       // unshifted key that Shift then transforms.
       case "greater": return 0xBE;

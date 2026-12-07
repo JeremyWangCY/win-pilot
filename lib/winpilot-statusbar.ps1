@@ -127,12 +127,12 @@ public static class DshStatusPill
     public uint biClrUsed; public uint biClrImportant;
   }
 
-  // Activity layout: a 44 px header, the recent-step log, then the 44 px strip
-  // the controls form sits on.
-  const int HeaderH = 44, RowH = 24;
-  public static int W { get { return activityLabel == null ? 320 : 400; } }
-  public static int H { get { return activityLabel == null ? 56 : FooterTop + 44; } }
-  public static int FooterTop { get { return HeaderH + (stepText.Length > 0 ? stepText.Length * RowH + 6 : 0); } }
+  // Compact activity layout: 36 px header, at most 2 recent steps (22 px each),
+  // then a 36 px footer strip. Unified warm-studio light palette matching Task Desktop.
+  const int HeaderH = 36, RowH = 22;
+  public static int W { get { return 320; } }
+  public static int H { get { return activityLabel == null ? 44 : FooterTop + 36; } }
+  public static int FooterTop { get { return HeaderH + (stepText.Length > 0 ? stepText.Length * RowH + 4 : 0); } }
   static IntPtr hwnd = IntPtr.Zero;
   static IntPtr hdcMem = IntPtr.Zero;
   static IntPtr hbm = IntPtr.Zero;
@@ -185,11 +185,11 @@ public static class DshStatusPill
   {
     switch (tone)
     {
-      case "paused": case "pausing": case "takeover": return Color.FromArgb(245, 176, 66);
-      case "error": case "disconnected": return Color.FromArgb(244, 98, 92);
+      case "paused": case "pausing": case "takeover": return Color.FromArgb(217, 119, 6);
+      case "error": case "disconnected": return Color.FromArgb(220, 38, 38);
       case "idle": case "connecting": case "preparing": case "needs_preparation": case "login_settings":
-      case "awaiting_login": case "awaiting_windows_login": return Color.FromArgb(160, 164, 176);
-      default: return Color.FromArgb(86, 134, 254);
+      case "awaiting_login": case "awaiting_windows_login": return Color.FromArgb(156, 154, 146);
+      default: return Color.FromArgb(59, 110, 246);
     }
   }
 
@@ -202,7 +202,7 @@ public static class DshStatusPill
     g.ScaleTransform(size / 400f, size / 400f);
     g.TranslateTransform(-70f, -84f);
     using (GraphicsPath frame = RoundedRect(new RectangleF(92, 104, 292, 248), 80))
-    using (var pen = new Pen(Color.FromArgb(240, 255, 255, 255), 30f))
+    using (var pen = new Pen(Color.FromArgb(230, 28, 27, 24), 30f))
     {
       g.DrawPath(pen, frame);
       g.DrawLine(pen, 92, 178, 384, 178);
@@ -214,7 +214,7 @@ public static class DshStatusPill
       path.AddPolygon(pointer);
       using (var outline = new Pen(ink, 40f)) { outline.LineJoin = LineJoin.Round; g.DrawPath(outline, path); }
       using (var fill = new LinearGradientBrush(new PointF(276, 236), new PointF(350, 450),
-        Color.FromArgb(143, 176, 255), Color.FromArgb(77, 107, 254))) g.FillPath(fill, path);
+        Color.FromArgb(96, 138, 250), Color.FromArgb(59, 110, 246))) g.FillPath(fill, path);
     }
     g.Restore(state);
   }
@@ -228,27 +228,23 @@ public static class DshStatusPill
       g.PixelOffsetMode = PixelOffsetMode.HighQuality;
       g.Clear(Color.Transparent);
       bool compact = activityLabel == null;
-      var ink = Color.FromArgb(21, 21, 23);
+      var surface = Color.FromArgb(255, 255, 255); // Palette.Paper warm studio surface
 
       var rect = new RectangleF(0.5f, 0.5f, W - 1.0f, H - 1.0f);
-      var radius = compact ? (float)(H - 1.0) : 36f;
+      var radius = compact ? (float)(H - 1.0) : 24f;
       using (GraphicsPath pill = RoundedRect(rect, radius))
       {
-        // Flat near-black harness surface; a faint top-lit hairline gives the
-        // edge definition on dark wallpapers without a glossy sheen.
-        using (var fill = new SolidBrush(Color.FromArgb(compact ? 244 : 255, ink.R, ink.G, ink.B))) g.FillPath(fill, pill);
-        using (var edge = new LinearGradientBrush(new PointF(0, 0), new PointF(0, H),
-          Color.FromArgb(46, 255, 255, 255), Color.FromArgb(18, 255, 255, 255)))
-        using (var pen = new Pen(edge, 1.0f))
+        using (var fill = new SolidBrush(Color.FromArgb(compact ? 248 : 255, surface.R, surface.G, surface.B))) g.FillPath(fill, pill);
+        using (var pen = new Pen(Color.FromArgb(255, 231, 229, 222), 1.0f)) // Palette.Line
         {
           pen.Alignment = PenAlignment.Inset;
           g.DrawPath(pen, pill);
         }
       }
 
-      float row = compact ? H / 2f : 22f;
-      float markSize = compact ? 20f : 18f;
-      DrawMark(g, 18f, row - markSize / 2f, markSize, ink);
+      float row = compact ? H / 2f : 18f;
+      float markSize = compact ? 16f : 15f;
+      DrawMark(g, 14f, row - markSize / 2f, markSize, surface);
 
       // Grayscale anti-aliasing: ClearType assumes an opaque destination and
       // leaves coloured fringes on a per-pixel-alpha layered window.
@@ -258,23 +254,23 @@ public static class DshStatusPill
       int split = label.IndexOf(" · ", StringComparison.Ordinal);
       if (split < 0) split = label.IndexOf(' ');
       if (split > 0) { head = label.Substring(0, split); tail = label.Substring(split).Trim(); }
-      float size = compact ? 11.5f : 10.5f;
+      float size = compact ? 9.5f : 9.2f;
       using (var strong = new Font("Segoe UI Semibold", size, FontStyle.Regular, GraphicsUnit.Point))
       using (var regular = new Font("Segoe UI", size, FontStyle.Regular, GraphicsUnit.Point))
       using (var fmt = new StringFormat(StringFormat.GenericTypographic))
-      using (var primary = new SolidBrush(Color.FromArgb(250, 249, 250, 251)))
-      using (var secondary = new SolidBrush(Color.FromArgb(255, 160, 164, 176)))
+      using (var primary = new SolidBrush(Color.FromArgb(255, 28, 27, 24)))   // Palette.Ink
+      using (var secondary = new SolidBrush(Color.FromArgb(255, 107, 103, 94))) // Palette.InkSoft
       {
         // GenericTypographic sets LineLimit, which drops a CJK fallback line
         // taller than the box instead of drawing it.
         fmt.FormatFlags = (fmt.FormatFlags & ~StringFormatFlags.LineLimit) | StringFormatFlags.NoWrap;
         fmt.Trimming = StringTrimming.EllipsisCharacter;
         fmt.LineAlignment = StringAlignment.Center;
-        float x = 18f + markSize + 10f, limit = W - 48f;
+        float x = 14f + markSize + 8f, limit = W - 36f;
         float headWidth = Math.Min(g.MeasureString(head, strong, 1000, fmt).Width, limit - x);
-        g.DrawString(head, strong, primary, new RectangleF(x, row - 16f, headWidth + 1f, 32f), fmt);
+        g.DrawString(head, strong, primary, new RectangleF(x, row - 14f, headWidth + 1f, 28f), fmt);
         if (tail.Length > 0 && x + headWidth < limit)
-          g.DrawString(tail, regular, secondary, new RectangleF(x + headWidth + 7f, row - 16f, limit - x - headWidth - 7f, 32f), fmt);
+          g.DrawString(tail, regular, secondary, new RectangleF(x + headWidth + 5f, row - 14f, limit - x - headWidth - 5f, 28f), fmt);
       }
 
       if (!compact && stepText.Length > 0) DrawSteps(g, breath);
@@ -283,23 +279,23 @@ public static class DshStatusPill
       // states stay solid so they never look like progress.
       Color dot = ToneColor();
       bool live = tone == "running";
-      float cx = W - 26f, cy = row;
+      float cx = W - 18f, cy = row;
       float pulse = live ? (float)(0.5 + 0.5 * Math.Sin(breath)) : 0f;
       if (live)
-        using (var halo = new SolidBrush(Color.FromArgb((int)(28 + 40 * pulse), dot.R, dot.G, dot.B)))
-          g.FillEllipse(halo, cx - 8, cy - 8, 16, 16);
-      using (var core = new SolidBrush(Color.FromArgb(live ? (int)(190 + 65 * pulse) : 255, dot.R, dot.G, dot.B)))
-        g.FillEllipse(core, cx - 4, cy - 4, 8, 8);
+        using (var halo = new SolidBrush(Color.FromArgb((int)(24 + 34 * pulse), dot.R, dot.G, dot.B)))
+          g.FillEllipse(halo, cx - 7, cy - 7, 14, 14);
+      using (var core = new SolidBrush(Color.FromArgb(live ? (int)(195 + 60 * pulse) : 255, dot.R, dot.G, dot.B)))
+        g.FillEllipse(core, cx - 3.5f, cy - 3.5f, 7, 7);
     }
     return bmp;
   }
 
   static void DrawSteps(Graphics g, double breath)
   {
-    using (var rule = new Pen(Color.FromArgb(16, 255, 255, 255), 1f)) g.DrawLine(rule, 16, HeaderH - 0.5f, W - 16, HeaderH - 0.5f);
-    var accent = Color.FromArgb(86, 134, 254);
-    using (var verbFont = new Font("Segoe UI Semibold", 9f, FontStyle.Regular, GraphicsUnit.Point))
-    using (var textFont = new Font("Segoe UI", 9f, FontStyle.Regular, GraphicsUnit.Point))
+    using (var rule = new Pen(Color.FromArgb(255, 240, 239, 234), 1f)) g.DrawLine(rule, 12, HeaderH - 0.5f, W - 12, HeaderH - 0.5f);
+    var accent = Color.FromArgb(59, 110, 246);
+    using (var verbFont = new Font("Segoe UI Semibold", 8.5f, FontStyle.Regular, GraphicsUnit.Point))
+    using (var textFont = new Font("Segoe UI", 8.5f, FontStyle.Regular, GraphicsUnit.Point))
     using (var fmt = new StringFormat(StringFormat.GenericTypographic))
     {
       fmt.FormatFlags = (fmt.FormatFlags & ~StringFormatFlags.LineLimit) | StringFormatFlags.NoWrap;
@@ -307,40 +303,39 @@ public static class DshStatusPill
       fmt.LineAlignment = StringAlignment.Center;
       for (int i = 0; i < stepText.Length; i++)
       {
-        // Older steps recede instead of disappearing.
-        float fade = Math.Max(0.38f, 1f - i * 0.16f);
-        float cy = HeaderH + 3 + i * RowH + RowH / 2f;
+        float fade = Math.Max(0.48f, 1f - i * 0.25f);
+        float cy = HeaderH + 2 + i * RowH + RowH / 2f;
         string state = i < stepState.Length ? stepState[i] : "done";
-        float gx = 27f;
+        float gx = 21f;
         if (state == "running")
         {
-          using (var track = new Pen(Color.FromArgb(50, accent.R, accent.G, accent.B), 1.6f)) g.DrawEllipse(track, gx - 5, cy - 5, 10, 10);
-          using (var arc = new Pen(accent, 1.6f)) { arc.StartCap = LineCap.Round; arc.EndCap = LineCap.Round; g.DrawArc(arc, gx - 5, cy - 5, 10, 10, (float)(breath * 120 % 360), 100); }
+          using (var track = new Pen(Color.FromArgb(55, accent.R, accent.G, accent.B), 1.5f)) g.DrawEllipse(track, gx - 4.5f, cy - 4.5f, 9, 9);
+          using (var arc = new Pen(accent, 1.5f)) { arc.StartCap = LineCap.Round; arc.EndCap = LineCap.Round; g.DrawArc(arc, gx - 4.5f, cy - 4.5f, 9, 9, (float)(breath * 120 % 360), 100); }
         }
         else if (state == "failed")
-          using (var x = new Pen(Color.FromArgb((int)(255 * fade), 244, 98, 92), 1.6f))
-          { x.StartCap = LineCap.Round; x.EndCap = LineCap.Round; g.DrawLine(x, gx - 3.5f, cy - 3.5f, gx + 3.5f, cy + 3.5f); g.DrawLine(x, gx + 3.5f, cy - 3.5f, gx - 3.5f, cy + 3.5f); }
+          using (var x = new Pen(Color.FromArgb((int)(255 * fade), 220, 38, 38), 1.5f))
+          { x.StartCap = LineCap.Round; x.EndCap = LineCap.Round; g.DrawLine(x, gx - 3f, cy - 3f, gx + 3f, cy + 3f); g.DrawLine(x, gx + 3f, cy - 3f, gx - 3f, cy + 3f); }
         else
-          using (var tick = new Pen(Color.FromArgb((int)(200 * fade), 132, 196, 140), 1.6f))
+          using (var tick = new Pen(Color.FromArgb((int)(220 * fade), 22, 163, 74), 1.5f))
           { tick.StartCap = LineCap.Round; tick.EndCap = LineCap.Round; tick.LineJoin = LineJoin.Round;
-            g.DrawLines(tick, new PointF[] { new PointF(gx - 4, cy), new PointF(gx - 1.2f, cy + 3), new PointF(gx + 4.2f, cy - 3.2f) }); }
+            g.DrawLines(tick, new PointF[] { new PointF(gx - 3.5f, cy), new PointF(gx - 1f, cy + 2.5f), new PointF(gx + 3.8f, cy - 2.8f) }); }
 
         string meta = i < stepMeta.Length ? stepMeta[i] : "";
-        float metaW = meta.Length > 0 ? g.MeasureString(meta, textFont, 200, fmt).Width : 0;
+        float metaW = meta.Length > 0 ? g.MeasureString(meta, textFont, 120, fmt).Width : 0;
         if (meta.Length > 0)
-          using (var metaBrush = new SolidBrush(Color.FromArgb((int)(170 * fade), 160, 164, 176)))
-            g.DrawString(meta, textFont, metaBrush, new RectangleF(W - 20 - metaW, cy - 12, metaW + 2, 24), fmt);
+          using (var metaBrush = new SolidBrush(Color.FromArgb((int)(190 * fade), 156, 154, 146)))
+            g.DrawString(meta, textFont, metaBrush, new RectangleF(W - 14 - metaW, cy - 11, metaW + 2, 22), fmt);
 
-        float x0 = 46f, limit = W - 30 - metaW;
-        using (var verbBrush = new SolidBrush(Color.FromArgb((int)(240 * fade), 236, 237, 240)))
-        using (var detailBrush = new SolidBrush(Color.FromArgb((int)(220 * fade), 160, 164, 176)))
+        float x0 = 36f, limit = W - 22 - metaW;
+        using (var verbBrush = new SolidBrush(Color.FromArgb((int)(245 * fade), 28, 27, 24)))
+        using (var detailBrush = new SolidBrush(Color.FromArgb((int)(220 * fade), 107, 103, 94)))
         {
           string verb = stepText[i];
           float vw = Math.Min(g.MeasureString(verb, verbFont, 1000, fmt).Width, limit - x0);
-          g.DrawString(verb, verbFont, verbBrush, new RectangleF(x0, cy - 12, vw + 1, 24), fmt);
+          g.DrawString(verb, verbFont, verbBrush, new RectangleF(x0, cy - 11, vw + 1, 22), fmt);
           string detail = i < stepDetail.Length ? stepDetail[i] : "";
-          if (detail.Length > 0 && x0 + vw + 6 < limit)
-            g.DrawString(detail, textFont, detailBrush, new RectangleF(x0 + vw + 6, cy - 12, limit - x0 - vw - 6, 24), fmt);
+          if (detail.Length > 0 && x0 + vw + 5 < limit)
+            g.DrawString(detail, textFont, detailBrush, new RectangleF(x0 + vw + 5, cy - 11, limit - x0 - vw - 5, 22), fmt);
         }
       }
     }
@@ -471,10 +466,10 @@ public class WinPilotChoiceItem {
   public object Record { get; set; }
 }
 public class WinPilotMenuColors : ProfessionalColorTable {
-  public override Color ToolStripDropDownBackground { get { return Color.FromArgb(21,21,23); } }
-  public override Color MenuItemSelected { get { return Color.FromArgb(44,44,46); } }
-  public override Color MenuItemBorder { get { return Color.FromArgb(44,44,46); } }
-  public override Color MenuBorder { get { return Color.FromArgb(49,49,51); } }
+  public override Color ToolStripDropDownBackground { get { return Color.FromArgb(255,255,255); } }
+  public override Color MenuItemSelected { get { return Color.FromArgb(242,241,236); } }
+  public override Color MenuItemBorder { get { return Color.FromArgb(231,229,222); } }
+  public override Color MenuBorder { get { return Color.FromArgb(231,229,222); } }
 }
 public class WinPilotChoice : Button {
   public System.Collections.Generic.List<WinPilotChoiceItem> Items = new System.Collections.Generic.List<WinPilotChoiceItem>();
@@ -532,43 +527,41 @@ $controls.FormBorderStyle = 'None'
 $controls.ShowInTaskbar = $false
 $controls.TopMost = $true
 $controls.StartPosition = 'Manual'
-$controls.Size = New-Object Drawing.Size(368, 32)
-$controls.BackColor = [Drawing.Color]::FromArgb(21, 21, 23)
-$controls.Font = New-Object Drawing.Font('Segoe UI', 9)
+$controls.Size = New-Object Drawing.Size(296, 28)
+$controls.BackColor = [Drawing.Color]::FromArgb(255, 255, 255)
+$controls.Font = New-Object Drawing.Font('Segoe UI', 8.5)
 $selector = New-Object WinPilotChoice
 $selector.DisplayMember = 'Name'
-$selector.SetBounds(0, 3, 184, 26)
+$selector.SetBounds(0, 2, 136, 24)
 $selector.FlatStyle = 'Flat'
-$selector.BackColor = [Drawing.Color]::FromArgb(32, 32, 35)
-$selector.ForeColor = [Drawing.Color]::FromArgb(208, 208, 215)
 $pauseButton = New-Object Windows.Forms.Button
-$pauseButton.SetBounds(192, 2, 80, 28)
+$pauseButton.SetBounds(142, 2, 70, 24)
 $endButton = New-Object Windows.Forms.Button
-$endButton.SetBounds(280, 2, 88, 28)
+$endButton.SetBounds(218, 2, 78, 24)
 $endButton.Text = $(if ($zh) { '结束控制' } else { 'End' })
 foreach ($button in @($selector, $pauseButton, $endButton)) {
   $button.AccessibleRole = 'PushButton'
   $button.FlatStyle = 'Flat'
   $button.FlatAppearance.BorderSize = 0
-  # DSH: label-secondary, bg-layer-1, bg-layer-2 and hover-solid.
-  $button.ForeColor = [Drawing.Color]::FromArgb(207, 211, 214)
-  $button.BackColor = [Drawing.Color]::FromArgb(35, 35, 36)
-  $button.FlatAppearance.MouseOverBackColor = [Drawing.Color]::FromArgb(44, 44, 46)
-  $button.FlatAppearance.MouseDownBackColor = [Drawing.Color]::FromArgb(53, 54, 56)
+  # Unified warm-studio light palette matching Task Desktop (Palette.cs).
+  $button.ForeColor = [Drawing.Color]::FromArgb(28, 27, 24)
+  $button.BackColor = [Drawing.Color]::FromArgb(246, 245, 241)
+  $button.FlatAppearance.MouseOverBackColor = [Drawing.Color]::FromArgb(242, 241, 236)
+  $button.FlatAppearance.MouseDownBackColor = [Drawing.Color]::FromArgb(231, 229, 222)
   $shape = New-Object Drawing.Drawing2D.GraphicsPath
-  $shape.AddArc(0, 0, 12, 12, 180, 90)
-  $shape.AddArc(($button.Width - 13), 0, 12, 12, 270, 90)
-  $shape.AddArc(($button.Width - 13), ($button.Height - 13), 12, 12, 0, 90)
-  $shape.AddArc(0, ($button.Height - 13), 12, 12, 90, 90)
+  $shape.AddArc(0, 0, 10, 10, 180, 90)
+  $shape.AddArc(($button.Width - 11), 0, 10, 10, 270, 90)
+  $shape.AddArc(($button.Width - 11), ($button.Height - 11), 10, 10, 0, 90)
+  $shape.AddArc(0, ($button.Height - 11), 10, 10, 90, 90)
   $shape.CloseFigure()
   $button.Region = New-Object Drawing.Region($shape)
   $shape.Dispose()
 }
 # Ending control is the one destructive action, so it carries a muted red.
-$endButton.ForeColor = [Drawing.Color]::FromArgb(255, 150, 146)
-$endButton.BackColor = [Drawing.Color]::FromArgb(48, 30, 31)
-$endButton.FlatAppearance.MouseOverBackColor = [Drawing.Color]::FromArgb(64, 36, 37)
-$endButton.FlatAppearance.MouseDownBackColor = [Drawing.Color]::FromArgb(78, 42, 43)
+$endButton.ForeColor = [Drawing.Color]::FromArgb(220, 38, 38)
+$endButton.BackColor = [Drawing.Color]::FromArgb(254, 242, 242)
+$endButton.FlatAppearance.MouseOverBackColor = [Drawing.Color]::FromArgb(254, 226, 226)
+$endButton.FlatAppearance.MouseDownBackColor = [Drawing.Color]::FromArgb(252, 202, 202)
 $controls.Controls.AddRange(@($selector, $pauseButton, $endButton))
 $tooltip = New-Object Windows.Forms.ToolTip
 $script:controlBusy = $false
@@ -619,11 +612,11 @@ function Step-Duration([double]$Ms) {
   if ($Ms -lt 60000) { return ([string][int][Math]::Floor($Ms / 1000) + 's') }
   return ([string][int][Math]::Floor($Ms / 60000) + 'm')
 }
-# Newest step first, at most five rows so the card stays a glance.
+# Newest step first, at most two rows so the top pill stays compact and quiet.
 function Set-PillSteps($Steps, [double]$Now) {
   $list = @($Steps | Where-Object { $_ -and $_.action })
   [array]::Reverse($list)
-  $list = @($list | Select-Object -First 5)
+  $list = @($list | Select-Object -First 2)
   $verbs = [string[]]@($list | ForEach-Object { Step-Verb ([string]$_.action) })
   $details = [string[]]@($list | ForEach-Object { [string]$_.detail })
   $states = [string[]]@($list | ForEach-Object { [string]$_.state })
@@ -691,13 +684,13 @@ if ($RenderSample -and $SampleActivity) {
   Update-ControlButtons
   [DshStatusPill]::SaveSampleImage($RenderSample, 1.2)
   $image = [Drawing.Bitmap]::FromFile($RenderSample)
-  $footer = New-Object Drawing.Bitmap(368, 32)
+  $footer = New-Object Drawing.Bitmap(296, 28)
   $controls.Location = New-Object Drawing.Point(-4000, -4000)
   $controls.Show()
   [Windows.Forms.Application]::DoEvents()
-  $controls.DrawToBitmap($footer, (New-Object Drawing.Rectangle(0, 0, 368, 32)))
+  $controls.DrawToBitmap($footer, (New-Object Drawing.Rectangle(0, 0, 296, 28)))
   $graphics = [Drawing.Graphics]::FromImage($image)
-  $graphics.DrawImageUnscaled($footer, 16, [DshStatusPill]::FooterTop)
+  $graphics.DrawImageUnscaled($footer, 12, [DshStatusPill]::FooterTop)
   $temporary = $RenderSample + '.tmp.png'
   $image.Save($temporary, [Drawing.Imaging.ImageFormat]::Png)
   $graphics.Dispose(); $footer.Dispose(); $image.Dispose(); $controls.Dispose(); $tooltip.Dispose()
@@ -743,7 +736,11 @@ try {
             }
           }
           $seen[$file.FullName] = $true
-          if ($record.expires -gt $now -and $record.expires -lt ($now + 30000)) { $records += $record }
+          if ($record.expires -gt $now -and $record.expires -lt ($now + 30000)) {
+            # Isolated Task Desktop renders its own inline activity status inside the floating window;
+            # the top-center pill only appears when controlling the user's main desktop ('current').
+            if ($record.environment -ne 'task') { $records += $record }
+          }
           elseif ($record.expires -le $now) { Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue }
         } catch { }
       }
@@ -783,7 +780,7 @@ try {
         [DshStatusPill]::SetLabel($label); [DshStatusPill]::SetTone([string]$record.state)
         Set-PillSteps $record.steps $now
         $x = [int](([Windows.Forms.Screen]::PrimaryScreen.Bounds.Width - [DshStatusPill]::W) / 2)
-        $controls.Location = New-Object Drawing.Point(($x + 16), (14 + [DshStatusPill]::FooterTop))
+        $controls.Location = New-Object Drawing.Point(($x + 12), (14 + [DshStatusPill]::FooterTop))
         if (-not $controls.Visible) { $controls.Show() }
       } else {
         [DshStatusPill]::SetLabel($null); [DshStatusPill]::SetTone('running'); [DshStatusPill]::SetSteps($null, $null, $null, $null); $controls.Hide()

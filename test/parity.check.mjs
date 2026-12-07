@@ -9,7 +9,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 // 1. Schema assertions: canonical Windows Computer Use plus Win-Pilot extensions.
 const tool = defineComputerTool((def) => def)
-assert.equal(tool.name, 'computer')
+assert.equal(tool.name, 'win_pilot')
 const params = tool.parameters.properties
 
 const expectedActions = [

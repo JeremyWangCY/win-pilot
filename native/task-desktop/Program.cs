@@ -84,6 +84,7 @@ static class Native
         bool success=WTSQuerySessionInformationW(IntPtr.Zero,session,8,out IntPtr buffer,out uint bytes);int error=Marshal.GetLastWin32Error();
         try{if(success)return bytes>=4;if(error is 2 or 7022)return false;throw new System.ComponentModel.Win32Exception(error);}finally{if(buffer!=IntPtr.Zero)WTSFreeMemory(buffer);}
     }
+    [DllImport("user32.dll")] internal static extern bool ReleaseCapture();
     [DllImport("user32.dll")] internal static extern bool IsWindow(IntPtr hwnd);
     [DllImport("user32.dll")] internal static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] internal static extern bool ShowWindow(IntPtr hwnd,int command);
@@ -246,7 +247,7 @@ sealed class DesktopWindow : Form
     readonly bool remoteWatchdogDisabled=SessionWatchdog.IsRemoteWatchdogDisabled(Environment.GetEnvironmentVariable("WIN_PILOT_DISABLE_REMOTE_WATCHDOG"));
     readonly int idleTimeoutSeconds=SessionWatchdog.ParseIdleTimeoutSeconds(Environment.GetEnvironmentVariable("WIN_PILOT_TASK_DESKTOP_IDLE_SEC"));
     System.Threading.Timer? watchdogTimer;
-    int watchdogInFlight, shutdownGate, activeExecutions;
+    int watchdogInFlight, shutdownGate, activeExecutions, consecutiveRemoteExposureHits;
     long lastActivityMs=Environment.TickCount64;
     RdpView? view; NamedPipeServerStream? pipe; StreamWriter? writer;
     Task? acceptWorkerTask,bootstrapTask;
@@ -259,7 +260,7 @@ sealed class DesktopWindow : Form
     volatile bool takeover, awaitingHuman, closing, opening, connected;
     void TouchActivity()=>Interlocked.Exchange(ref lastActivityMs,Environment.TickCount64);
     ProcessIdentity.Info? workerIdentity;
-    string state="idle",lastError="";
+    string state="idle",lastError="",activeStepText="";
     DateTime connectStarted,lastSessionWaitNotice;
     // WTS session enumeration blocks for about a minute while a child session is
     // being created. Calling it on the UI thread froze the timer and the RDP startup
@@ -290,8 +291,8 @@ sealed class DesktopWindow : Form
     readonly ToolStripMenuItem loginSettings;
     readonly ContextMenuStrip windowMenu=new();
     readonly ToolTip windowHints=new(){ShowAlways=true};
-    Rectangle compactBounds;
-    bool expanded;
+    Rectangle compactBounds, expandedRestoreBounds;
+    bool expanded, collapsed;
     long lastManualInput;
     long manualInputVersion;
     bool windowsLoginRequested,connectionRequested;
@@ -300,7 +301,7 @@ sealed class DesktopWindow : Form
         instance=id;previewOnly=preview; pipeName="win-pilot-task-"+id;
         configPath=Path.Combine(Path.GetTempPath(),"win-pilot", "task-desktop-"+id+".json");
         helperPath=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","win-pilot-helper.ps1"));
-        Text=UiText.WindowTitle;FormBorderStyle=FormBorderStyle.None;
+        Text=UiText.WindowTitle;FormBorderStyle=FormBorderStyle.None;DoubleBuffered=true;
         ClientSize=new(432,300);MinimumSize=new(360,240);StartPosition=FormStartPosition.Manual;TopMost=true;Padding=new Padding(1);
         var work=Screen.PrimaryScreen!.WorkingArea;Location=new(Math.Max(work.Left,work.Right-Width-16),Math.Max(work.Top,work.Bottom-Height-16));
         BackColor=Palette.Paper; ForeColor=Palette.Ink; Font=new Font("Microsoft YaHei UI",9);
@@ -323,7 +324,7 @@ sealed class DesktopWindow : Form
             Color bd=highlighted?bg:Palette.Line;
             PaintPillButton(e.Graphics,controlToggle.ClientRectangle,controlToggle.Text,controlToggle.Font,bg,fg,bd);
         };
-        minimizeWindow=Button("",()=>{Native.ShowWindow(Handle,6);WindowState=FormWindowState.Minimized;return Task.CompletedTask;});minimizeWindow.Name="task-window-minimize";minimizeWindow.AccessibleName=UiText.MinimizeWindow;
+        minimizeWindow=Button("",()=>{ToggleCollapsed();return Task.CompletedTask;});minimizeWindow.Name="task-window-minimize";minimizeWindow.AccessibleName=UiText.MinimizeWindow;
         minimizeWindow.Paint+=(_,e)=>PaintGlyph(e.Graphics,minimizeWindow.ClientRectangle,Glyph.Minimize);
         windowSize=Button("",()=>{ToggleWindowSize();return Task.CompletedTask;});windowSize.Name="task-window-size";windowSize.AccessibleName=UiText.ResizeToggle;
         windowSize.Paint+=(_,e)=>PaintGlyph(e.Graphics,windowSize.ClientRectangle,expanded?Glyph.Restore:Glyph.Expand);
@@ -344,11 +345,13 @@ sealed class DesktopWindow : Form
         windowHints.SetToolTip(controlToggle,UiText.HintTakeOver);windowHints.SetToolTip(minimizeWindow,UiText.HintMinimize);windowHints.SetToolTip(windowSize,UiText.HintResize);windowHints.SetToolTip(pinWindow,UiText.HintPin);windowHints.SetToolTip(closeWindow,UiText.HintClose);
         tools.Controls.AddRange([controlToggle,minimizeWindow,windowSize,pinWindow,closeWindow]);top.Controls.Add(badge);top.Controls.Add(tools);
         Controls.Add(canvas);Controls.Add(top);canvas.Controls.Add(notice);
-        Point? dragOrigin=null;Point windowOrigin=default;
         foreach(var surface in new Control[]{top,badge}){
-            surface.MouseDown+=(_,e)=>{if(e.Button==MouseButtons.Left){dragOrigin=Cursor.Position;windowOrigin=Location;surface.Capture=true;}};
-            surface.MouseMove+=(_,_)=>{if(dragOrigin is Point origin){var cursor=Cursor.Position;Location=new(windowOrigin.X+cursor.X-origin.X,windowOrigin.Y+cursor.Y-origin.Y);}};
-            surface.MouseUp+=(_,_)=>{dragOrigin=null;surface.Capture=false;};
+            surface.MouseDown+=(_,e)=>{
+                if(e.Button!=MouseButtons.Left)return;
+                if(e.Clicks==2){if(collapsed)ToggleCollapsed();else ToggleWindowSize();return;}
+                Native.ReleaseCapture();
+                Native.SendWindowMessage(Handle,0x00A1,(IntPtr)2,IntPtr.Zero);
+            };
         }
         Paint+=(_,e)=>{if(dwmFrame)return;using var border=new Pen(Palette.Line);e.Graphics.DrawRectangle(border,0,0,Width-1,Height-1);};
         top.Paint+=(_,e)=>{using var rule=new Pen(Palette.LineSoft);e.Graphics.DrawLine(rule,0,top.Height-1,top.Width,top.Height-1);};
@@ -389,8 +392,29 @@ sealed class DesktopWindow : Form
         "error" or "disconnected" => Palette.Danger,
         _ => Palette.InkFaint,
     };
+    void ToggleCollapsed()
+    {
+        // Collapsing into a 38px header bar keeps WindowState == Normal so
+        // mstscax.dll never receives SIZE_MINIMIZED (which triggers Windows'
+        // RemoteDesktop_SuppressWhenMinimized and detaches child-session SendInput).
+        var work=Screen.FromControl(this).WorkingArea;
+        if(!collapsed){
+            expandedRestoreBounds=Bounds;
+            MinimumSize=new(260,40);
+            ClientSize=new(Math.Min(360,Math.Max(280,Width)),38);
+            Location=new(Math.Clamp(Left,work.Left,Math.Max(work.Left,work.Right-Width)),Math.Clamp(Top,work.Top,Math.Max(work.Top,work.Bottom-Height)));
+            collapsed=true;
+        } else {
+            collapsed=false;
+            MinimumSize=new(360,240);
+            if(expandedRestoreBounds.Width>0&&expandedRestoreBounds.Height>0)Bounds=expandedRestoreBounds;
+            Location=new(Math.Clamp(Left,work.Left,Math.Max(work.Left,work.Right-Width)),Math.Clamp(Top,work.Top,Math.Max(work.Top,work.Bottom-Height)));
+        }
+        minimizeWindow.Invalidate();
+    }
     void ToggleWindowSize()
     {
+        if(collapsed)ToggleCollapsed();
         var work=Screen.FromControl(this).WorkingArea;
         if(!expanded){compactBounds=Bounds;ClientSize=new(Math.Min(960,Math.Max(360,work.Width-40)),Math.Min(660,Math.Max(290,work.Height-60)));Location=new(work.Left+(work.Width-Width)/2,work.Top+(work.Height-Height)/2);}
         else {Bounds=compactBounds;Location=new(Math.Clamp(Left,work.Left,Math.Max(work.Left,work.Right-Width)),Math.Clamp(Top,work.Top,Math.Max(work.Top,work.Bottom-Height)));}
@@ -499,8 +523,8 @@ sealed class DesktopWindow : Form
     JsonObject Snapshot()=>new(){["ok"]=true,["instance_id"]=instance,["preview_only"]=previewOnly,["state"]=state,["windows_session_id"]=childSession==uint.MaxValue?null:childSession,["parent_windows_session_id"]=parentSession,["startup_isolation_ready"]=startupMarkersReady.Task.IsCompletedSuccessfully,["worker_ready"]=workerReady.Task.IsCompletedSuccessfully&&writer!=null&&connected,["paused"]=paused,["takeover"]=takeover,["awaiting_human"]=awaitingHuman,["visible"]=Visible&&!IsDisposed,["connected"]=connected,["message"]=lastError,["host_pid"]=Environment.ProcessId};
     void UpdateState()
     {
-        badge.Text=UiText.Badge(state,paused);
-        if(previewOnly)badge.Text=UiText.PreviewBadge;
+        string baseBadge=previewOnly?UiText.PreviewBadge:UiText.Badge(state,paused);
+        badge.Text=(!previewOnly&&state=="running"&&!string.IsNullOrEmpty(activeStepText))?$"{baseBadge} · {activeStepText}":baseBadge;
         badge.Invalidate();
         loginSettings.Enabled=!previewOnly&&!opening;
         bool workerLive=connected&&!closing&&!previewOnly&&workerReady.Task.IsCompletedSuccessfully&&writer!=null;
@@ -843,8 +867,13 @@ sealed class DesktopWindow : Form
                     var snapshot=SessionProbe.Snapshot();
                     var decision=SessionWatchdog.EvaluateRemoteExposure(snapshot,sid);
                     if(decision.ShouldYield) {
-                        MarshalAutoShutdown("remote_yield",decision.Reason,decision.Streamers,null);
-                        return;
+                        int hits=Interlocked.Increment(ref consecutiveRemoteExposureHits);
+                        if(SessionWatchdog.ShouldYieldAfterStreak(hits)) {
+                            MarshalAutoShutdown("remote_yield",decision.Reason,decision.Streamers,null);
+                            return;
+                        }
+                    } else {
+                        Interlocked.Exchange(ref consecutiveRemoteExposureHits,0);
                     }
                 } catch { }
             }
@@ -923,9 +952,30 @@ sealed class DesktopWindow : Form
         if(workerIdentity==null||workerIdentity.Session!=childSession||!LiveCached(childSession)||childSession==(uint)parentSession)return Program.Fail("task_desktop_session_changed","目标子会话已改变。");
         TouchActivity();
         Interlocked.Increment(ref activeExecutions);
+        activeStepText=FormatStepText(request);
         state="running";UpdateState();
         try{return await SendWorker("execute",request);}
-        finally{Interlocked.Decrement(ref activeExecutions);TouchActivity();if(state=="running"){state="ready";UpdateState();}}
+        finally{Interlocked.Decrement(ref activeExecutions);TouchActivity();activeStepText="";if(state=="running"){state="ready";UpdateState();}}
+    }
+    static string FormatStepText(JsonObject request)
+    {
+        string action=request["action"]?.ToString()??"";
+        string verb=action switch {
+            "click"=>"点击","double_click"=>"双击","drag"=>"拖动","type_text" or "type"=>"输入",
+            "press_key" or "keypress"=>"按键","set_value"=>"设值","scroll"=>"滚动",
+            "launch_app"=>"启动","get_window_state"=>"读取窗口","elements"=>"读取元素",
+            "screenshot"=>"截图","list_windows"=>"窗口列表","list_apps"=>"应用列表",
+            "read_clipboard"=>"读剪贴板","write_clipboard"=>"写剪贴板","paste"=>"粘贴",
+            "activate_window"=>"切换窗口","minimize_window"=>"最小化","close_window"=>"关闭窗口",
+            "perform_secondary_action"=>"控件操作","batch"=>"批量",_=>action
+        };
+        string detail=action switch {
+            "launch_app"=>request["app"]?.ToString()??"",
+            "press_key" or "keypress"=>string.IsNullOrEmpty(request["modifiers"]?.ToString())?(request["key"]?.ToString()??""):$"{request["modifiers"]}+{request["key"]}",
+            _=>""
+        };
+        if(detail.Length>18)detail=detail[..18]+"…";
+        return string.IsNullOrEmpty(detail)?verb:$"{verb} {detail}";
     }
     Task<JsonObject> CloseCommand(){Interlocked.Exchange(ref shutdownGate,1);var result=Snapshot();startupCancellation.Cancel();paused=true;BeginInvoke(new Action(async()=>await Shutdown()));return Task.FromResult(result);}
     async Task Shutdown(bool recoverable=false)
@@ -1050,19 +1100,74 @@ static class Worker
         var auth=JsonNode.Parse(await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(15))??"")!.AsObject();
         if(auth["event"]?.ToString()!="authenticated"||auth["instance_id"]?.ToString()!=config["instance_id"]?.ToString())throw new InvalidOperationException("任务桌面宿主未确认启动授权。");
         if(File.Exists(Path.Combine(AppContext.BaseDirectory,"safety-hold.json")))throw new InvalidOperationException("独立桌面启动安全拦截生效。");
-        var psi=new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),"WindowsPowerShell","v1.0","powershell.exe")){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8};
-        foreach(string arg in new[]{"-NoProfile","-ExecutionPolicy","Bypass","-File",config["helper"]!.GetValue<string>(),"-Server"})psi.ArgumentList.Add(arg);
-        using var helper=Process.Start(psi)!;_=helper.StandardError.ReadToEndAsync();
+        string nativeHelperPath=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","native-helper","win-pilot-helper.exe"));
+        bool useNativeHelper=Environment.GetEnvironmentVariable("WIN_PILOT_FORCE_PS_HELPER")!="1"&&File.Exists(nativeHelperPath);
+        Process? nativeHelper=null;HelperProtocol? nativeProtocol=null;
+        if(useNativeHelper){
+            var npsi=new ProcessStartInfo(nativeHelperPath){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8};
+            npsi.ArgumentList.Add("--server");
+            nativeHelper=Process.Start(npsi)!;_=nativeHelper.StandardError.ReadToEndAsync();
+            nativeProtocol=new HelperProtocol(nativeHelper.StandardInput,nativeHelper.StandardOutput);
+        }
+        Process? psHelper=null;HelperProtocol? psProtocol=null;
+        HelperProtocol EnsurePsHelper(){
+            if(psHelper!=null&&!psHelper.HasExited&&psProtocol!=null)return psProtocol;
+            var psi=new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),"WindowsPowerShell","v1.0","powershell.exe")){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8};
+            foreach(string arg in new[]{"-NoProfile","-ExecutionPolicy","Bypass","-File",config["helper"]!.GetValue<string>(),"-Server"})psi.ArgumentList.Add(arg);
+            psHelper=Process.Start(psi)!;_=psHelper.StandardError.ReadToEndAsync();
+            psProtocol=new HelperProtocol(psHelper.StandardInput,psHelper.StandardOutput);
+            return psProtocol;
+        }
+        if(!useNativeHelper)EnsurePsHelper();
+        static bool CanNativeHandle(JsonObject req){
+            string act=req["action"]?.ToString()??"";
+            if(act is "list_apps" or "list_windows" or "get_window" or "list_displays" or "cursor_position" or "read_clipboard" or "activate_window" or "minimize_window" or "close_window" or "wait")return true;
+            if(act=="get_window_state"&&req["screenshot"] is JsonValue sv&&sv.TryGetValue<bool>(out bool sb)&&!sb)return true;
+            if(act is "perform_secondary_action" or "set_value" or "click"){
+                string sid=req["snapshot_id"]?.ToString()??"";
+                string eid=(req["element_id"]?.ToString()??"").Trim();
+                bool hasElem=req["element"]!=null||req["element_index"]!=null||eid.Length>0;
+                if(act=="click"&&!hasElem)return false;
+                if(sid.StartsWith("rs-",StringComparison.Ordinal))return true;
+                if(eid.Length>0&&sid.Length==0)return true;
+            }
+            return false;
+        }
         // The child session logs on as this user, so HKCU\Run starts the user's
         // remote-control tray clients here too. Close this session's copies for as
         // long as the worker runs; the user's own session keeps its client.
         using var autorunSweep=new System.Threading.Timer(_=>CloseAutorunRemoteClients(session),null,0,2000);
         var gate=new SemaphoreSlim(1,1);var write=new SemaphoreSlim(1,1);string? activeCancel=null;bool paused=false,draining=false;var operations=new List<Task>();
-        var helperProtocol=new HelperProtocol(helper.StandardInput,helper.StandardOutput);
         async Task Reply(string id,JsonObject result){await write.WaitAsync();try{await writer.WriteLineAsync(new JsonObject(){["id"]=id,["result"]=result}.ToJsonString());}finally{write.Release();}}
+        async Task<JsonObject> StopAllHelpers(string id,JsonNode? controlSessionId){
+            JsonObject? nativeRes=null,psRes=null;
+            if(nativeHelper!=null&&!nativeHelper.HasExited&&nativeProtocol!=null){
+                try{nativeRes=await nativeProtocol.Invoke(new(){["id"]=id+"-rs",["action"]="stop",["control_session_id"]=controlSessionId?.DeepClone()});}catch(Exception e){nativeRes=Program.Fail("task_desktop_helper_lost",e.Message);}
+            }
+            // Invariant I5: ALWAYS stop psHelper if it was lazily started, so held keys/buttons are guaranteed released!
+            if(psHelper!=null&&!psHelper.HasExited&&psProtocol!=null){
+                try{psRes=await psProtocol.Invoke(new(){["id"]=id+"-ps",["action"]="stop",["control_session_id"]=controlSessionId?.DeepClone()});}catch(Exception e){psRes=Program.Fail("task_desktop_helper_lost",e.Message);}
+            }
+            if(psRes!=null&&psRes["ok"]?.GetValue<bool>()!=true)return psRes;
+            if(nativeRes!=null&&nativeRes["ok"]?.GetValue<bool>()!=true)return nativeRes;
+            return psRes??nativeRes??new(){["ok"]=true,["action"]="stop"};
+        }
         async Task<JsonObject> Invoke(JsonObject request) {
-            if(helper.HasExited)return Program.Fail("task_desktop_helper_lost","原独立桌面执行工具已退出。");
-            return await helperProtocol.Invoke(request);
+            string act=request["action"]?.ToString()??"";
+            if(nativeHelper!=null&&!nativeHelper.HasExited&&nativeProtocol!=null&&CanNativeHandle(request)){
+                try{
+                    var nr=await nativeProtocol.Invoke(request);
+                    if(nr["error_code"]?.ToString()!="unsupported_native_action")return nr;
+                }catch{}
+            }
+            var proto=EnsurePsHelper();
+            if(psHelper==null||psHelper.HasExited)return Program.Fail("task_desktop_helper_lost","原独立桌面执行工具已退出。");
+            var psOut=await proto.Invoke(request);
+            // Invariant I1: any mutation on psHelper invalidates nativeHelper's cached snapshot.
+            if(Native.Mutation(act)&&nativeHelper!=null&&!nativeHelper.HasExited&&nativeProtocol!=null){
+                try{await nativeProtocol.Invoke(new(){["id"]="clr-"+Guid.NewGuid(),["action"]="clear_snapshot"});}catch{}
+            }
+            return psOut;
         }
         async Task Handle(JsonObject msg) {
             string id=msg["id"]!.ToString(),command=msg["command"]!.ToString();
@@ -1072,7 +1177,7 @@ static class Worker
                 JsonObject result;
                 if(draining&&command is not ("close" or "stop" or "pause"))result=Program.Fail("task_desktop_closing","执行工具正在结束，拒绝新操作。");
                 else if(command=="resume"){paused=false;result=new(){["ok"]=true};}
-                else if(command is "pause" or "stop" or "close")result=await Invoke(new(){["id"]=id,["action"]="stop",["control_session_id"]=msg["request"]?["control_session_id"]?.DeepClone()});
+                else if(command is "pause" or "stop" or "close")result=await StopAllHelpers(id,msg["request"]?["control_session_id"]);
                 else if(paused&&Native.Mutation(msg["request"]?["action"]?.ToString()??""))result=Program.Fail("task_desktop_paused","任务已暂停。");
                 // HWND lookup must run inside the target session: the host has
                 // a different window namespace, even for an identical number.
@@ -1101,7 +1206,8 @@ static class Worker
             await Task.WhenAll(operations).WaitAsync(TimeSpan.FromSeconds(5));
         }finally {
             if(activeCancel!=null)try{File.WriteAllText(activeCancel,"cancel");}catch{}
-            try{helper.StandardInput.Close();if(!helper.WaitForExit(1500))helper.Kill();}catch{}
+            if(nativeHelper!=null)try{nativeHelper.StandardInput.Close();if(!nativeHelper.WaitForExit(1000))nativeHelper.Kill();}catch{}
+            if(psHelper!=null)try{psHelper.StandardInput.Close();if(!psHelper.WaitForExit(1500))psHelper.Kill();}catch{}
         }
     }
 }

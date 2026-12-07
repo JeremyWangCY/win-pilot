@@ -12,6 +12,15 @@ static class SessionWatchdog
 {
     internal const int DefaultIdleTimeoutSeconds = 300;
     internal const int WatchdogIntervalMs = 1000;
+    internal const int RemoteExposureConfirmTicks = 3;
+
+    /// <summary>
+    /// Debounces transient 1-tick remote streamer spikes (for example, when
+    /// GameViewerServer injects into a newly created child session and briefly
+    /// probes UDP sockets). Only a sustained streak triggers remote_yield.
+    /// </summary>
+    internal static bool ShouldYieldAfterStreak(int consecutiveHits, int confirmTicks = RemoteExposureConfirmTicks) =>
+        consecutiveHits >= Math.Max(1, confirmTicks);
 
     internal readonly record struct RemoteExposureDecision(bool ShouldYield, string Reason, JsonArray Streamers);
 
