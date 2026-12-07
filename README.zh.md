@@ -21,7 +21,7 @@
 
 Agent 操作 Windows，不必抢走你的鼠标。**Win-Pilot** 在后台派发 UI Automation 与 Win32 输入，用 WGC 按窗截屏，上层盖了什么都截得干净，还能把整个任务搬进独立的**任务桌面**，什么时候接管、什么时候交还，由你说了算。
 
-对外只暴露一个统一的 `computer` 工具，不是数十个各自为政的工具；UIA 树只留下具名、带值、可交互的节点，把操作面的上下文压到一个工具的量级。
+对外只暴露一个统一的 `win_pilot` 工具，不是数十个各自为政的工具；UIA 树只留下具名、带值、可交互的节点，把操作面的上下文压到一个工具的量级。
 
 ```powershell
 npm install -g win-pilot@latest
@@ -34,7 +34,7 @@ win-pilot install --agent claude   # 可选：codex | qoder | pi | dsh | mcp | c
 
 | | 纯截图式电脑操控 | 数十个工具的 Windows MCP | **Win-Pilot** |
 |---|---|---|---|
-| **每步喂给模型的东西** | 一张全屏截图，每轮重读 | 几十个互相重叠的工具定义 | 一个 `computer` 工具；`skeleton` + `root_element_id` 只走需要的那棵子树 |
+| **每步喂给模型的东西** | 一张全屏截图，每轮重读 | 几十个互相重叠的工具定义 | 一个 `win_pilot` 工具；`skeleton` + `root_element_id` 只走需要的那棵子树 |
 | **它干活时你的桌面** | 指针乱跳、焦点被抢、按键落到别的窗口 | 同样的问题，入口还更多 | 后台派发，焦点全程不动，鼠标键盘仍是你的 |
 | **目标窗口被盖住时** | 截回来的是上层窗口 | 视实现而定 | WGC 按窗截屏不受遮挡影响；回退 `PrintWindow` 会标 `stale_frame` |
 | **把任务交给人接手** | 共享桌面，其余靠运气 | 多数没有建模 | 任务桌面：AI 只可查看 → **接管** → **交还托管**，中间没有隐式状态 |
@@ -141,7 +141,7 @@ win-pilot config reset                        # 恢复全部默认
 - **安全与隐私**：仅以当前用户权限运行；零遥测、不上传截图；状态条绝不展示键入文字与剪贴板内容；本机登录记住凭据仅存于当前用户 DPAPI / 凭据管理器。
 - **沙箱 Agent**：由宿主常驻 supervisor 启动 `win-pilot mcp`，或使用单次 `win-pilot request`。
 - **孤儿会话恢复**：若异常崩溃后出现 `task_desktop_orphan_session` 或 `task_desktop_cleanup_unconfirmed`，先注销所报子会话（如 `logoff 6`），再调用 `task_desktop`（`task_desktop_command: "restart"`）。
-- **常见错误**：找不到 `computer` → 重载 MCP；`browser_control_disabled` → 开启 `browserControl`；令牌过期 → 重新观察或传稳定 `element_id`；自检失败 → 查看 `win-pilot doctor --probe --json`；兼容诊断日志见 `%TEMP%\win-pilot-diag.log`。
+- **常见错误**：找不到 `win_pilot` → 重载 MCP；`browser_control_disabled` → 开启 `browserControl`；令牌过期 → 重新观察或传稳定 `element_id`；自检失败 → 查看 `win-pilot doctor --probe --json`；兼容诊断日志见 `%TEMP%\win-pilot-diag.log`。
 
 </details>
 

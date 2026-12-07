@@ -22,7 +22,7 @@
 
 Your agent can drive Windows without stealing your mouse. **Win-Pilot** dispatches UI Automation and Win32 input in the background, captures windows through WGC so nothing stacked on top can spoil the frame, and can move the whole job into an isolated **Task Desktop** that you take over and hand back on your own terms.
 
-One unified `computer` tool instead of dozens of separate ones, and a UIA tree pruned to the nodes that are named, valued, or actionable — so the action surface costs one tool's worth of context.
+One unified `win_pilot` tool instead of dozens of separate ones, and a UIA tree pruned to the nodes that are named, valued, or actionable — so the action surface costs one tool's worth of context.
 
 ```powershell
 npm install -g win-pilot@latest
@@ -35,7 +35,7 @@ win-pilot install --agent claude   # or: codex | qoder | pi | dsh | mcp | cli
 
 | | Pure-screenshot computer use | Dozens-of-tools Windows MCP | **Win-Pilot** |
 |---|---|---|---|
-| **What the agent sees per step** | A full-screen image, re-read every turn | Dozens of overlapping tool definitions | One `computer` tool; `skeleton` + `root_element_id` walk only the subtree you need |
+| **What the agent sees per step** | A full-screen image, re-read every turn | Dozens of overlapping tool definitions | One `win_pilot` tool; `skeleton` + `root_element_id` walk only the subtree you need |
 | **Your desktop while it works** | Cursor jumps, focus changes, keystrokes land wherever focus went | Same problem, more entry points | Background dispatch — focus never moves, your mouse and keyboard stay yours |
 | **A window covered by another** | Capture returns the window on top | Depends on the implementation | WGC window capture is occlusion-immune; `PrintWindow` fallback is flagged `stale_frame` |
 | **Handing a task to a human** | Share the desktop and hope | Rarely modelled | Task Desktop: AI view-only → **Take over** → **Hand back**, nothing implicit in between |
@@ -142,7 +142,7 @@ Preferences: `overlay` (`true`), `statusPill` (`true`), `browserHeadlessDefault`
 - **Privacy**: Local user permissions only; zero telemetry; screenshots never uploaded; typed text and clipboard contents never shown in the status pill; remembered child-session sign-in stays in local DPAPI / Credential Manager.
 - **Sandboxed agents**: Run `win-pilot mcp` under the host's persistent supervisor, or use one-shot `win-pilot request`.
 - **Orphan recovery**: If `task_desktop_orphan_session` or `task_desktop_cleanup_unconfirmed` occurs after a crash, log off the reported child session (e.g. `logoff 6`) and run `task_desktop` with `task_desktop_command: "restart"`.
-- **Common errors**: `computer` missing → reload MCP; `browser_control_disabled` → set `browserControl true`; stale token → re-observe or pass stable `element_id`; doctor fails → inspect `win-pilot doctor --probe --json`; compat logs at `%TEMP%\win-pilot-diag.log`.
+- **Common errors**: `win_pilot` missing → reload MCP; `browser_control_disabled` → set `browserControl true`; stale token → re-observe or pass stable `element_id`; doctor fails → inspect `win-pilot doctor --probe --json`; compat logs at `%TEMP%\win-pilot-diag.log`.
 
 </details>
 
