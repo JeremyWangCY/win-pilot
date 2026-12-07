@@ -611,7 +611,9 @@ impl UiaEngine {
             by_id,
         });
 
-        let accessibility_status = if elem_count > 0 {
+        let accessibility_status = if !include_text {
+            "not_requested"
+        } else if elem_count > 0 {
             "available"
         } else {
             "unavailable"
@@ -628,7 +630,7 @@ impl UiaEngine {
             "elements": elements_json,
             "element_count": elem_count,
             "accessibility_status": accessibility_status,
-            "accessibility_format": "full",
+            "accessibility_format": if include_text { "full" } else { "not_requested" },
             "dispatch": "background",
             "accessibility": if include_text {
                 json!({
