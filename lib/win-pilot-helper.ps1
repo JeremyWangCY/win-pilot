@@ -929,9 +929,9 @@ public static class DshWin32
     }
     finally
     {
-      if (directAttached) AttachThreadInput(myTid, curTid, false);
       if (targetAttached) AttachThreadInput(curTid, fgTid, false);
       if (ownAttached) AttachThreadInput(myTid, fgTid, false);
+      if (directAttached) AttachThreadInput(myTid, curTid, false);
     }
     WinPilotInputMonitor.Sleep(150);
   }
