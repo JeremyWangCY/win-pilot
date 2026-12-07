@@ -148,7 +148,7 @@ win-pilot config reset                        # 恢复全部默认
 <details>
 <summary><strong>历史版本演进（v0.3.0 – v0.7.0）</strong></summary>
 
-- **v0.7.0**：工具名从 `computer` 正式更名为 `win_pilot`；引入 Rust 原生引擎（`win-pilot-helper.exe`）实现百倍提速；`#32770` 保存/打开框深度 10 遍历与 Shell 树/列表剪枝直达文件名 `Edit`（支持 `set_value`）；WGC `ResetDevice()` 异常自愈；Rust `WIN_PILOT_SELF_TAG` 对齐与独立桌面防 `observation_required` 门闩卡死；`batch` 顶层错误透出；远控 3 秒防抖；悬浮窗与顶部药丸统一暖白配色、原生 Win32 跟手拖动、独立桌面无顶部药丸（动作内嵌悬浮窗标题栏）及 38px 折叠防 RDP 最小化断连；补齐 `*`/`+`/`-`/`/` 键名别名与 600+ 属性回归测试。
+- **v0.7.0**：工具名从 `computer` 正式更名为 `win_pilot`；引入 Rust 原生辅助进程（`win-pilot-helper.exe`），将窗口/显示器枚举、光标、剪贴板与输入快路径压至毫秒级；`#32770` 保存/打开框深度 10 遍历与 Shell 树/列表剪枝直达文件名 `Edit`（支持 `set_value`）；WGC `ResetDevice()` 异常自愈；Rust `WIN_PILOT_SELF_TAG` 对齐与独立桌面防 `observation_required` 门闩卡死；`batch` 顶层错误透出；远控 3 秒防抖；悬浮窗与顶部药丸统一暖白配色、原生 Win32 跟手拖动、独立桌面无顶部药丸（动作内嵌悬浮窗标题栏）及 38px 折叠防 RDP 最小化断连；补齐 `*`/`+`/`-`/`/` 键名别名与 600+ 属性回归测试。
 - **v0.6.11**：观测节点直接标注 `available_actions`、Chromium/Electron 匿名空壳容器折叠（`wrappers_skipped`）、`skeleton` + `root_element_id` 子树下钻、统一 `npm run verify` 门禁与双语 README 重制。
 - **v0.6.10**：独立任务桌面约 1 秒远控自动让出（`SessionWatchdog`）、5 分钟空闲自动回收、`SessionProbe` 空协议防护与干净重置 `idle`。
 - **v0.6.9**：零抢焦 `perform_secondary_action`、`available_actions` 与 Chromium 包装跳过、`skeleton` / `root_element_id`、稳定 `element_id`、300s TTL 与 `stale_frame` 标记。
