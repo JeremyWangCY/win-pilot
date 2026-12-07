@@ -43,6 +43,10 @@ fn dispatch(engine: &mut Option<UiaEngine>, req: &Value) -> Value {
                 .map(|(app, windows)| {
                     let first = windows.first().cloned().unwrap_or(Value::Null);
                     json!({
+                        "id": app,
+                        "name": app,
+                        "displayName": app,
+                        "isRunning": true,
                         "app": app,
                         "process_name": app,
                         "hwnd": first.get("hwnd").cloned().unwrap_or(Value::Null),
