@@ -29,15 +29,15 @@ win-pilot install --agent claude   # 可选：codex | qoder | pi | dsh | mcp | c
 ```
 
 <p align="center">
-  <img src="./docs/readme/section-05-zh.svg" width="100%" alt="01 · 与常见做法的差别">
+  <img src="./docs/readme/section-05-zh.svg" width="100%" alt="01 · 核心设计">
 </p>
 
-| | 纯截图式电脑操控 | 数十个工具的 Windows MCP | **Win-Pilot** |
-|---|---|---|---|
-| **每步喂给模型的东西** | 一张全屏截图，每轮重读 | 几十个互相重叠的工具定义 | 一个 `win_pilot` 工具；`skeleton` + `root_element_id` 只走需要的那棵子树 |
-| **它干活时你的桌面** | 指针乱跳、焦点被抢、按键落到别的窗口 | 同样的问题，入口还更多 | 后台派发，焦点全程不动，鼠标键盘仍是你的 |
-| **目标窗口被盖住时** | 截回来的是上层窗口 | 视实现而定 | WGC 按窗截屏不受遮挡影响；回退 `PrintWindow` 会标 `stale_frame` |
-| **把任务交给人接手** | 共享桌面，其余靠运气 | 多数没有建模 | 任务桌面：AI 只可查看 → **接管** → **交还托管**，中间没有隐式状态 |
+| 设计原则 | Win-Pilot 的实现方式 |
+|---|---|
+| **紧凑操作面** | 对外只暴露一个统一的 `win_pilot` 工具；通过 `skeleton` + `root_element_id` 按需下钻子树，`list_windows` 支持 `fields` 字段裁剪 |
+| **后台优先派发** | UIA 模式操作（`invoke` / `set_value` / `toggle` / `select` / `expand`）默认后台直达，不抢前台焦点，不打断你当前的鼠标和键盘 |
+| **遮挡免疫观测** | 基于 Windows Graphics Capture (WGC) 按窗口独立截屏，窗口被遮挡也能读取真实画面；回退 `PrintWindow` 时显式标注 `stale_frame` |
+| **显式人机交接** | 独立任务桌面明确区分 **AI 运行 → 接管 → 交还托管**，支持远控接入 3 秒防抖自动退让与退出自动注销清理 |
 
 <p align="center">
   <img src="./docs/readme/section-01-zh.svg" width="100%" alt="02 · 快速开始">

@@ -54,6 +54,14 @@ pub struct WindowInfo {
 }
 
 impl WindowInfo {
+    pub fn identity_key(&self) -> String {
+        if !self.executable_path.is_empty() {
+            format!("win32:{}", self.executable_path.to_lowercase())
+        } else {
+            format!("win32:{}", self.process_name.to_lowercase())
+        }
+    }
+
     pub fn to_identity_json(&self) -> Value {
         let file_name = Path::new(&self.executable_path)
             .file_name()
@@ -289,6 +297,15 @@ pub fn filter_windows(app: Option<&str>) -> Vec<WindowInfo> {
                 || w.title.to_lowercase().contains(&ql)
         })
         .collect()
+}
+
+pub fn filter_windows_by_identity(app: Option<&str>, identity_key: Option<&str>) -> Vec<WindowInfo> {
+    let mut list = filter_windows(app);
+    if let Some(ik) = identity_key.map(str::trim).filter(|s| !s.is_empty()) {
+        let ik_lower = ik.to_lowercase();
+        list.retain(|w| w.identity_key().to_lowercase() == ik_lower);
+    }
+    list
 }
 
 pub fn resolve_target_window(

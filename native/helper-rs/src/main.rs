@@ -72,7 +72,8 @@ fn dispatch(engine: &mut Option<UiaEngine>, req: &Value) -> Value {
         }
         "list_windows" => {
             let app = get_str(req, "app");
-            let wins = win32::filter_windows(app);
+            let identity_key = get_str(req, "identity_key");
+            let wins = win32::filter_windows_by_identity(app, identity_key);
             let list: Vec<Value> = wins.iter().map(|w| w.to_compact_json()).collect();
             let count = list.len();
             json!({
@@ -86,15 +87,42 @@ fn dispatch(engine: &mut Option<UiaEngine>, req: &Value) -> Value {
         }
         "get_window" => {
             let app = get_str(req, "app");
+            let identity_key = get_str(req, "identity_key");
             let hwnd = get_i64(req, "hwnd");
             let idx = get_i64(req, "window_index").unwrap_or(0).max(0) as usize;
-            match win32::resolve_target_window(app, hwnd, idx) {
+            let resolved = if hwnd.unwrap_or(0) > 0 {
+                win32::resolve_target_window(app, hwnd, idx).and_then(|w| {
+                    if let Some(ik) = identity_key.map(str::trim).filter(|s| !s.is_empty()) {
+                        if w.identity_key().to_lowercase() != ik.to_lowercase() {
+                            return Err(format!(
+                                "identity_mismatch: hwnd {} belongs to '{}' rather than '{}'",
+                                w.hwnd,
+                                w.identity_key(),
+                                ik
+                            ));
+                        }
+                    }
+                    Ok(w)
+                })
+            } else if let Some(ik) = identity_key.map(str::trim).filter(|s| !s.is_empty()) {
+                let matches = win32::filter_windows_by_identity(app, Some(ik));
+                let pos = if idx > 0 { idx - 1 } else { 0 };
+                matches
+                    .get(pos)
+                    .cloned()
+                    .ok_or_else(|| format!("window_not_found: no window matches identity_key '{ik}'"))
+            } else {
+                win32::resolve_target_window(app, hwnd, idx)
+            };
+            match resolved {
                 Ok(w) => {
                     let wj = w.to_json();
+                    let app_id = w.to_identity_json();
                     json!({
                         "ok": true,
                         "engine": "rust_native",
                         "window": wj,
+                        "app_identity": app_id,
                         "hwnd": w.hwnd,
                         "title": w.title,
                         "pid": w.pid,

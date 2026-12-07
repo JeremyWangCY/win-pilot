@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg"
      width="880" height="60" viewBox="0 0 880 60"
      role="img" aria-labelledby="title desc">
-  <title id="title">01 · 与常见做法的差别</title>
+  <title id="title">01 · 核心设计</title>
   <desc id="desc">第 05 节标题条：与常见做法的差别，含钴蓝几何序号块与对比图形。</desc>
   <defs>
     <clipPath id="bar-clip"><rect x="1" y="1" width="878" height="58" rx="14"/></clipPath>
@@ -17,7 +17,7 @@
       <rect x="7" y="7" width="4" height="10" rx="1.6" fill="#93C5FD"/>
       <rect x="13" y="5" width="4" height="14" rx="1.6" fill="#3B6EF6"/>
     </g>
-    <text x="148" y="38" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif" font-size="23" font-weight="800" letter-spacing="-0.2" fill="#1C1B18">与常见做法的差别</text>
+    <text x="148" y="38" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif" font-size="23" font-weight="800" letter-spacing="-0.2" fill="#1C1B18">核心设计</text>
     <!-- Geometric accent blocks on right -->
     <rect x="780" y="24" width="18" height="12" rx="4" fill="#DBEAFE"/>
     <rect x="804" y="20" width="22" height="20" rx="5" fill="#93C5FD"/>

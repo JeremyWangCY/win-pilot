@@ -30,15 +30,15 @@ win-pilot install --agent claude   # or: codex | qoder | pi | dsh | mcp | cli
 ```
 
 <p align="center">
-  <img src="./docs/readme/section-05-en.svg" width="100%" alt="01 · How it differs">
+  <img src="./docs/readme/section-05-en.svg" width="100%" alt="01 · Design Principles">
 </p>
 
-| | Pure-screenshot computer use | Dozens-of-tools Windows MCP | **Win-Pilot** |
-|---|---|---|---|
-| **What the agent sees per step** | A full-screen image, re-read every turn | Dozens of overlapping tool definitions | One `win_pilot` tool; `skeleton` + `root_element_id` walk only the subtree you need |
-| **Your desktop while it works** | Cursor jumps, focus changes, keystrokes land wherever focus went | Same problem, more entry points | Background dispatch — focus never moves, your mouse and keyboard stay yours |
-| **A window covered by another** | Capture returns the window on top | Depends on the implementation | WGC window capture is occlusion-immune; `PrintWindow` fallback is flagged `stale_frame` |
-| **Handing a task to a human** | Share the desktop and hope | Rarely modelled | Task Desktop: AI view-only → **Take over** → **Hand back**, nothing implicit in between |
+| Principle | How Win-Pilot implements it |
+|---|---|
+| **Compact action surface** | One unified `win_pilot` tool; `skeleton` + `root_element_id` drill into only the UIA subtree needed for the current step, and `list_windows` supports `fields` projection |
+| **Background-first execution** | UIA pattern dispatch (`invoke`, `set_value`, `toggle`, `select`, `expand`) runs without stealing foreground focus, keeping your cursor and keyboard undisturbed |
+| **Occlusion-immune observation** | Per-window Windows Graphics Capture (WGC) reads covered windows directly; any `PrintWindow` fallback is explicitly tagged with `stale_frame` |
+| **Explicit human hand-off** | Isolated Task Desktop models **AI view-only → Take over → Hand back** explicitly, with 3-second remote-control auto-yield and clean `logoff` teardown |
 
 <p align="center">
   <img src="./docs/readme/section-01-en.svg" width="100%" alt="02 · Quick Start">
