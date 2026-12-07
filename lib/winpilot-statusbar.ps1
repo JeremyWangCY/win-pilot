@@ -527,17 +527,17 @@ $controls.FormBorderStyle = 'None'
 $controls.ShowInTaskbar = $false
 $controls.TopMost = $true
 $controls.StartPosition = 'Manual'
-$controls.Size = New-Object Drawing.Size(296, 28)
+$controls.Size = New-Object Drawing.Size(296, 32)
 $controls.BackColor = [Drawing.Color]::FromArgb(255, 255, 255)
 $controls.Font = New-Object Drawing.Font('Segoe UI', 8.5)
 $selector = New-Object WinPilotChoice
 $selector.DisplayMember = 'Name'
-$selector.SetBounds(0, 2, 136, 24)
+$selector.SetBounds(0, 3, 136, 26)
 $selector.FlatStyle = 'Flat'
 $pauseButton = New-Object Windows.Forms.Button
-$pauseButton.SetBounds(142, 2, 70, 24)
+$pauseButton.SetBounds(142, 3, 70, 26)
 $endButton = New-Object Windows.Forms.Button
-$endButton.SetBounds(218, 2, 78, 24)
+$endButton.SetBounds(218, 3, 78, 26)
 $endButton.Text = $(if ($zh) { '结束控制' } else { 'End' })
 foreach ($button in @($selector, $pauseButton, $endButton)) {
   $button.AccessibleRole = 'PushButton'
@@ -684,11 +684,11 @@ if ($RenderSample -and $SampleActivity) {
   Update-ControlButtons
   [DshStatusPill]::SaveSampleImage($RenderSample, 1.2)
   $image = [Drawing.Bitmap]::FromFile($RenderSample)
-  $footer = New-Object Drawing.Bitmap(296, 28)
+  $footer = New-Object Drawing.Bitmap(296, 32)
   $controls.Location = New-Object Drawing.Point(-4000, -4000)
   $controls.Show()
   [Windows.Forms.Application]::DoEvents()
-  $controls.DrawToBitmap($footer, (New-Object Drawing.Rectangle(0, 0, 296, 28)))
+  $controls.DrawToBitmap($footer, (New-Object Drawing.Rectangle(0, 0, 296, 32)))
   $graphics = [Drawing.Graphics]::FromImage($image)
   $graphics.DrawImageUnscaled($footer, 12, [DshStatusPill]::FooterTop)
   $temporary = $RenderSample + '.tmp.png'

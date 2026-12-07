@@ -34,7 +34,7 @@ assert.ok(indexSrc.includes('function daemonRequest'), 'index.js must define dae
 assert.ok(indexSrc.includes('daemon circuit-breaker open'), 'index.js must implement the circuit breaker')
 assert.match(
   indexSrc,
-  /async function dispatchNative\(action, args, signal\) \{[\s\S]*?return taskDesktop\(\)\.execute\(action, args, signal\)[\s\S]*?try \{ return await daemonRequest\(action, args, signal\) \}[\s\S]*?catch \{ return runAction\(action, args, signal\) \}/,
+  /async function dispatchNative\(action, args, signal\) \{[\s\S]*?return taskDesktop\(\)\.execute\(action, (?:\{ \.\.\.args, ignore_user_input: true \}|args), signal\)[\s\S]*?try \{ return await daemonRequest\(action, args, signal\) \}[\s\S]*?catch \{ return runAction\(action, args, signal\) \}/,
   'native routing must isolate task execution before the current-desktop daemon fallback'
 )
 // judge fix 2: single-flight spawn guard
