@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+// This suite mocks the PowerShell daemon/one-shot transport boundary directly.
+process.env.WIN_PILOT_FORCE_PS_HELPER = '1'
 import cp from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
