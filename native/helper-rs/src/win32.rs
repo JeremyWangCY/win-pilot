@@ -54,6 +54,21 @@ pub struct WindowInfo {
 }
 
 impl WindowInfo {
+    pub fn to_compact_json(&self) -> Value {
+        json!({
+            "id": self.hwnd,
+            "hwnd": self.hwnd,
+            "app": self.process_name,
+            "title": self.title,
+            "pid": self.pid,
+            "process_name": self.process_name,
+            "class_name": self.class_name,
+            "rect": self.rect,
+            "minimized": self.minimized,
+            "foreground": self.foreground,
+        })
+    }
+
     pub fn to_json(&self) -> Value {
         let file_name = Path::new(&self.executable_path)
             .file_name()

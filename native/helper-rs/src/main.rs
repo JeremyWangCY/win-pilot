@@ -36,7 +36,7 @@ fn dispatch(engine: &mut Option<UiaEngine>, req: &Value) -> Value {
                 } else {
                     w.process_name.clone()
                 };
-                by_app.entry(key).or_default().push(w.to_json());
+                by_app.entry(key).or_default().push(w.to_compact_json());
             }
             let apps: Vec<Value> = by_app
                 .into_iter()
@@ -69,7 +69,7 @@ fn dispatch(engine: &mut Option<UiaEngine>, req: &Value) -> Value {
         "list_windows" => {
             let app = get_str(req, "app");
             let wins = win32::filter_windows(app);
-            let list: Vec<Value> = wins.iter().map(|w| w.to_json()).collect();
+            let list: Vec<Value> = wins.iter().map(|w| w.to_compact_json()).collect();
             let count = list.len();
             json!({
                 "ok": true,
