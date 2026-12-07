@@ -704,7 +704,7 @@ $visible = $false
 # ConvertFrom-Json on every file each tick is most of the renderer's CPU.
 $recordCache = @{}
 $readyFile = Join-Path $dir 'renderer.ready'
-[IO.File]::WriteAllText($readyFile, (@{pid=$PID;version=$rendererVersion} | ConvertTo-Json -Compress))
+$readyWritten = $false
 try {
   while ($true) {
     [Windows.Forms.Application]::DoEvents()
@@ -791,6 +791,10 @@ try {
       if ($records.Count -gt 0) { [DshStatusPill]::RaiseControls($controls.Handle) }
       $visible = $true
     } elseif ($visible) { [DshStatusPill]::Hide(); $controls.Hide(); $visible = $false }
+    if (-not $readyWritten) {
+      [IO.File]::WriteAllText($readyFile, (@{pid=$PID;version=$rendererVersion} | ConvertTo-Json -Compress))
+      $readyWritten = $true
+    }
     if (([DateTime]::Now - $lastActive).TotalSeconds -ge 120) { break }
     Start-Sleep -Milliseconds 80
   }
