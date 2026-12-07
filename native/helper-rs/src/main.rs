@@ -95,7 +95,7 @@ fn dispatch(engine: &mut Option<UiaEngine>, req: &Value) -> Value {
                     if let Some(ik) = identity_key.map(str::trim).filter(|s| !s.is_empty()) {
                         if w.identity_key().to_lowercase() != ik.to_lowercase() {
                             return Err(format!(
-                                "identity_mismatch: hwnd {} belongs to '{}' rather than '{}'",
+                                "target_validation_failed: hwnd {} belongs to '{}' rather than '{}'",
                                 w.hwnd,
                                 w.identity_key(),
                                 ik
