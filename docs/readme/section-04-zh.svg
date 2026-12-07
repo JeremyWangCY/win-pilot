@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg"
      width="880" height="60" viewBox="0 0 880 60"
      role="img" aria-labelledby="title desc">
-  <title id="title">04 · 语义 UIA 树</title>
+  <title id="title">05 · 语义 UIA 树</title>
   <desc id="desc">第 04 节色块标题：语义 UIA 树。</desc>
   <defs>
     <clipPath id="bar-clip"><rect x="1" y="1" width="878" height="58" rx="14"/></clipPath>
@@ -10,7 +10,7 @@
   <g clip-path="url(#bar-clip)">
     <rect x="0" y="0" width="84" height="60" fill="#1C1B18"/>
     <path d="M84 0 L98 0 L84 60 Z" fill="#1C1B18" fill-opacity="0.12"/>
-    <text x="42" y="38" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="22" font-weight="800" fill="#FAF9F6">04</text>
+    <text x="42" y="38" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="22" font-weight="800" fill="#FAF9F6">05</text>
     <g transform="translate(110 18)">
       <rect width="24" height="24" rx="6" fill="#F2EFE9"/>
       <circle cx="7" cy="8" r="2.5" fill="#1C1B18"/>

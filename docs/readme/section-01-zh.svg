@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg"
      width="880" height="60" viewBox="0 0 880 60"
      role="img" aria-labelledby="title desc">
-  <title id="title">01 · 快速开始</title>
+  <title id="title">02 · 快速开始</title>
   <desc id="desc">第 01 节色块标题：快速开始。</desc>
   <defs>
     <clipPath id="bar-clip"><rect x="1" y="1" width="878" height="58" rx="14"/></clipPath>
@@ -10,7 +10,7 @@
   <g clip-path="url(#bar-clip)">
     <rect x="0" y="0" width="84" height="60" fill="#3B6EF6"/>
     <path d="M84 0 L98 0 L84 60 Z" fill="#3B6EF6" fill-opacity="0.16"/>
-    <text x="42" y="38" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="22" font-weight="800" fill="#FFFFFF">01</text>
+    <text x="42" y="38" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="22" font-weight="800" fill="#FFFFFF">02</text>
     <g transform="translate(110 18)">
       <rect width="24" height="24" rx="6" fill="#EEF3FF"/>
       <path d="M8 8 L14 12 L8 16 M14 16 H18" fill="none" stroke="#3B6EF6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>

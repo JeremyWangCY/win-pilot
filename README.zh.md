@@ -29,7 +29,7 @@ win-pilot install --agent claude   # 可选：codex | qoder | pi | dsh | mcp | c
 ```
 
 <p align="center">
-  <img src="./docs/readme/section-05-zh.svg" width="100%" alt="05 · 与常见做法的差别">
+  <img src="./docs/readme/section-05-zh.svg" width="100%" alt="01 · 与常见做法的差别">
 </p>
 
 | | 纯截图式电脑操控 | 数十个工具的 Windows MCP | **Win-Pilot** |
@@ -40,7 +40,7 @@ win-pilot install --agent claude   # 可选：codex | qoder | pi | dsh | mcp | c
 | **把任务交给人接手** | 共享桌面，其余靠运气 | 多数没有建模 | 任务桌面：AI 只可查看 → **接管** → **交还托管**，中间没有隐式状态 |
 
 <p align="center">
-  <img src="./docs/readme/section-01-zh.svg" width="100%" alt="01 · 快速开始">
+  <img src="./docs/readme/section-01-zh.svg" width="100%" alt="02 · 快速开始">
 </p>
 
 直接让 Windows 上的 Agent 按 [`AGENT_INSTALL.md`](https://raw.githubusercontent.com/JeremyWangCY/win-pilot/main/AGENT_INSTALL.md) 自动安装验证，或手动执行：
@@ -58,7 +58,7 @@ win-pilot doctor --probe          # 预期版本 0.7.0、平台 win32、全部�
 **已适配**：Claude Code · Codex · Qoder · Pi · DeepSeek Harness（DSH）· 任意 stdio MCP 客户端 · JSON CLI · Agent Plugin。
 
 <p align="center">
-  <img src="./docs/readme/section-02-zh.svg" width="100%" alt="02 · 三通道架构">
+  <img src="./docs/readme/section-02-zh.svg" width="100%" alt="03 · 三通道架构">
 </p>
 
 <p align="center">
@@ -72,7 +72,7 @@ win-pilot doctor --probe          # 预期版本 0.7.0、平台 win32、全部�
 > **浏览器任务推荐搭配 [ego-browser（ego lite）](https://lite.ego.app/)** — 专为人类与 AI 协作设计的浏览器，支持复用已登录上下文与人机无缝接管；Win-Pilot 默认关闭自带浏览器通道，专注 Windows 桌面控制、互不冲突。
 
 <p align="center">
-  <img src="./docs/readme/section-03-zh.svg" width="100%" alt="03 · 独立任务桌面与远控退让">
+  <img src="./docs/readme/section-03-zh.svg" width="100%" alt="04 · 独立任务桌面与远控退让">
 </p>
 
 <p align="center">
@@ -85,7 +85,7 @@ win-pilot doctor --probe          # 预期版本 0.7.0、平台 win32、全部�
 - **只读启发式边界**：Windows 无法对其他程序隐藏子会话，防护依赖只读启发式（`remoteControlPolicy`：`fallback` 或 `refuse`），绝不断开远控连接。详见 [docs/task-desktop.md](./docs/task-desktop.md) 与 [docs/desktop-control-contract.md](./docs/desktop-control-contract.md)。
 
 <p align="center">
-  <img src="./docs/readme/section-04-zh.svg" width="100%" alt="04 · 语义树与 Token 减负">
+  <img src="./docs/readme/section-04-zh.svg" width="100%" alt="05 · 语义树与 Token 减负">
 </p>
 
 <p align="center">

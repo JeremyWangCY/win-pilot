@@ -247,9 +247,23 @@ pub fn filter_windows(app: Option<&str>) -> Vec<WindowInfo> {
         return all;
     };
     let ql = q.to_lowercase();
+    let pid_query: Option<u32> = ql
+        .strip_prefix("pid:")
+        .unwrap_or(&ql)
+        .parse::<u32>()
+        .ok();
+    let exe_stem = ql.strip_suffix(".exe").unwrap_or(&ql);
     all.into_iter()
         .filter(|w| {
-            w.process_name.to_lowercase().contains(&ql) || w.title.to_lowercase().contains(&ql)
+            if let Some(pid) = pid_query {
+                if w.pid == pid {
+                    return true;
+                }
+            }
+            let proc_l = w.process_name.to_lowercase();
+            proc_l.contains(&ql)
+                || proc_l.contains(exe_stem)
+                || w.title.to_lowercase().contains(&ql)
         })
         .collect()
 }

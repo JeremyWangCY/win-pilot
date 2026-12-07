@@ -30,7 +30,7 @@ win-pilot install --agent claude   # or: codex | qoder | pi | dsh | mcp | cli
 ```
 
 <p align="center">
-  <img src="./docs/readme/section-05-en.svg" width="100%" alt="05 · How it differs">
+  <img src="./docs/readme/section-05-en.svg" width="100%" alt="01 · How it differs">
 </p>
 
 | | Pure-screenshot computer use | Dozens-of-tools Windows MCP | **Win-Pilot** |
@@ -41,7 +41,7 @@ win-pilot install --agent claude   # or: codex | qoder | pi | dsh | mcp | cli
 | **Handing a task to a human** | Share the desktop and hope | Rarely modelled | Task Desktop: AI view-only → **Take over** → **Hand back**, nothing implicit in between |
 
 <p align="center">
-  <img src="./docs/readme/section-01-en.svg" width="100%" alt="01 · Quick Start">
+  <img src="./docs/readme/section-01-en.svg" width="100%" alt="02 · Quick Start">
 </p>
 
 Ask your Windows agent to install and verify via [`AGENT_INSTALL.md`](https://raw.githubusercontent.com/JeremyWangCY/win-pilot/main/AGENT_INSTALL.md), or install manually:
@@ -59,7 +59,7 @@ win-pilot doctor --probe          # expects version 0.7.0, win32, all required c
 **Compatible with**: Claude Code · Codex · Qoder · Pi · DeepSeek Harness (DSH) · any stdio MCP client · JSON CLI · Agent Plugins.
 
 <p align="center">
-  <img src="./docs/readme/section-02-en.svg" width="100%" alt="02 · Architecture">
+  <img src="./docs/readme/section-02-en.svg" width="100%" alt="03 · Architecture">
 </p>
 
 <p align="center">
@@ -73,7 +73,7 @@ win-pilot doctor --probe          # expects version 0.7.0, win32, all required c
 > **Browser tasks? Pair with [ego-browser (ego lite)](https://lite.ego.app/)** — a Chromium browser built for human-agent collaboration with logged-in context and seamless hand-off. Win-Pilot keeps its own browser channel off by default so it stays out of the way.
 
 <p align="center">
-  <img src="./docs/readme/section-03-en.svg" width="100%" alt="03 · Task Desktop & Remote Yield">
+  <img src="./docs/readme/section-03-en.svg" width="100%" alt="04 · Task Desktop & Remote Yield">
 </p>
 
 <p align="center">
@@ -86,7 +86,7 @@ win-pilot doctor --probe          # expects version 0.7.0, win32, all required c
 - **Read-only heuristic limits**: Windows cannot hide a child session from other apps; the guard uses a read-only heuristic (`remoteControlPolicy`: `fallback` or `refuse`) and never disconnects viewers. See [docs/task-desktop.md](./docs/task-desktop.md) and [docs/desktop-control-contract.md](./docs/desktop-control-contract.md).
 
 <p align="center">
-  <img src="./docs/readme/section-04-en.svg" width="100%" alt="04 · Semantic UIA & Token Efficiency">
+  <img src="./docs/readme/section-04-en.svg" width="100%" alt="05 · Semantic UIA & Token Efficiency">
 </p>
 
 <p align="center">
