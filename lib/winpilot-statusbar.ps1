@@ -792,6 +792,7 @@ try {
       $visible = $true
     } elseif ($visible) { [DshStatusPill]::Hide(); $controls.Hide(); $visible = $false }
     if (-not $readyWritten) {
+      if ($visible) { Start-Sleep -Milliseconds 120 }
       [IO.File]::WriteAllText($readyFile, (@{pid=$PID;version=$rendererVersion} | ConvertTo-Json -Compress))
       $readyWritten = $true
     }
