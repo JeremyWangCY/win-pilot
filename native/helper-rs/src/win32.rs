@@ -54,6 +54,29 @@ pub struct WindowInfo {
 }
 
 impl WindowInfo {
+    pub fn to_identity_json(&self) -> Value {
+        let file_name = Path::new(&self.executable_path)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+        let identity_key = if !self.executable_path.is_empty() {
+            format!("win32:{}", self.executable_path.to_lowercase())
+        } else {
+            format!("win32:{}", self.process_name.to_lowercase())
+        };
+        json!({
+            "kind": "win32",
+            "identity_key": identity_key,
+            "pid": self.pid,
+            "process_name": self.process_name,
+            "executable_path": self.executable_path,
+            "file_name": file_name,
+            "parent_pid": 0,
+            "process_tree_root_pid": self.pid,
+        })
+    }
+
     pub fn to_compact_json(&self) -> Value {
         json!({
             "id": self.hwnd,
@@ -204,7 +227,7 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL 
     }
     let minimized = IsIconic(hwnd).as_bool();
     let rect = get_dwm_rect(hwnd);
-    if !minimized && (rect.width < 16 || rect.height < 16) {
+    if !minimized && (rect.width < 50 || rect.height < 32) {
         return BOOL(1);
     }
     let mut pid = 0u32;

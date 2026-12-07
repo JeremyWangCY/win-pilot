@@ -29,18 +29,21 @@ fn dispatch(engine: &mut Option<UiaEngine>, req: &Value) -> Value {
     let mut reply = match action {
         "list_apps" => {
             let wins = win32::enum_windows();
-            let mut by_app: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+            let mut by_app: BTreeMap<String, (Vec<Value>, Value)> = BTreeMap::new();
             for w in &wins {
                 let key = if w.process_name.is_empty() {
                     format!("pid:{}", w.pid)
                 } else {
                     w.process_name.clone()
                 };
-                by_app.entry(key).or_default().push(w.to_compact_json());
+                let entry = by_app
+                    .entry(key)
+                    .or_insert_with(|| (Vec::new(), w.to_identity_json()));
+                entry.0.push(w.to_compact_json());
             }
             let apps: Vec<Value> = by_app
                 .into_iter()
-                .map(|(app, windows)| {
+                .map(|(app, (windows, identity))| {
                     let first = windows.first().cloned().unwrap_or(Value::Null);
                     json!({
                         "id": app,
@@ -52,6 +55,7 @@ fn dispatch(engine: &mut Option<UiaEngine>, req: &Value) -> Value {
                         "hwnd": first.get("hwnd").cloned().unwrap_or(Value::Null),
                         "pid": first.get("pid").cloned().unwrap_or(Value::Null),
                         "title": first.get("title").cloned().unwrap_or(Value::Null),
+                        "identity": identity,
                         "window_count": windows.len(),
                         "windows": windows,
                     })
