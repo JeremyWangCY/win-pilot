@@ -117,4 +117,172 @@ function fixture({sid=3}={}) {
   await p.close()
 }
 
-console.log('task desktop recovery check PASSED (crashed host replaced, closed provider restarted, explicit close resets to idle)')
+// 6. Issue #10: when `open` fails (e.g. RDP 2055 / task_desktop_connection_failed or
+//    task_desktop_login_required), the native host has cancelled its window-lifetime
+//    startupCancellation and rejects any subsequent `login` with task_desktop_closed.
+//    openOrLogin must tear down that host cleanly and spawn a fresh host for `login`.
+for (const openErrorCode of ['task_desktop_connection_failed', 'task_desktop_login_required']) {
+  const hostLogs = []
+  let spawns = 0
+  const spawn = (_file, args) => {
+    const hostIndex = ++spawns
+    const instance = args.at(-1)
+    const proc = new EventEmitter()
+    proc.stdout = new PassThrough(); proc.stderr = new PassThrough(); proc.stdin = new PassThrough(); proc.exitCode = null
+    proc.stdout.on('error', () => {}); proc.stderr.on('error', () => {}); proc.stdin.on('error', () => {})
+    const emit = (value) => { try { proc.stdout.write(JSON.stringify(value) + '\n') } catch {} }
+    const emitExit = () => { proc.emit('exit', 0); proc.stdout.end(); proc.emit('close', 0) }
+    proc.kill = () => { queueMicrotask(() => { proc.exitCode = 0; emitExit() }); return true }
+    let startupCancelled = false
+    const readyState = () => ({ ok: true, instance_id: instance, preview_only: false, windows_session_id: 3, parent_windows_session_id: 1, worker_ready: true, paused: false, connected: true })
+    let buffer = ''
+    proc.stdin.on('data', (chunk) => {
+      buffer += chunk
+      let end
+      while ((end = buffer.indexOf('\n')) >= 0) {
+        const req = JSON.parse(buffer.slice(0, end))
+        buffer = buffer.slice(end + 1)
+        hostLogs.push({ hostIndex, command: req.command })
+        if (req.command === 'close') {
+          queueMicrotask(() => {
+            emit({ id: req.id, result: { ok: true, instance_id: instance } })
+            emit({ event: 'closed', instance_id: instance, result: { ok: true, cleanup_confirmed: true } })
+            proc.exitCode = 0
+            emitExit()
+          })
+          continue
+        }
+        if (req.command === 'open') {
+          startupCancelled = true
+          queueMicrotask(() => emit({ id: req.id, result: { ok: false, error_code: openErrorCode, message: 'RDP 2055 login required' } }))
+          continue
+        }
+        if (req.command === 'login') {
+          // Mirrors Program.cs:619: a host whose startupCancellation was cancelled
+          // always returns task_desktop_closed if `login` is sent to it.
+          const result = startupCancelled
+            ? { ok: false, error_code: 'task_desktop_closed', message: '任务窗口已停止连接，请重新打开窗口。' }
+            : readyState()
+          queueMicrotask(() => emit({ id: req.id, result }))
+          continue
+        }
+        const result = req.command === 'execute'
+          ? { ok: true, action: req.request.action, outcome: 'completed' }
+          : readyState()
+        queueMicrotask(() => emit({ id: req.id, result }))
+      }
+    })
+    return proc
+  }
+  const p = createTaskDesktopProvider({ inspectSessions, spawn, inspectHost: () => ({ available: true }) })
+  const res = await p.execute('list_windows')
+  assert.equal(res.ok, true, `open->login fallback must succeed for ${openErrorCode}: ${JSON.stringify(res)}`)
+  assert.equal(spawns, 2, 'must spawn a fresh host for login after failed open')
+  assert.deepEqual(
+    hostLogs.slice(0, 3),
+    [
+      { hostIndex: 1, command: 'open' },
+      { hostIndex: 1, command: 'close' },
+      { hostIndex: 2, command: 'login' },
+    ],
+    `failed open (${openErrorCode}) must close host 1 and send login to fresh host 2`,
+  )
+  // Also verify restart uses the same clean open->close->fresh-login path.
+  hostLogs.length = 0
+  const restarted = await p.command('restart')
+  assert.equal(restarted.ok, true, `restart open->login fallback must succeed: ${JSON.stringify(restarted)}`)
+  assert.equal(spawns, 4)
+  assert.deepEqual(
+    hostLogs.slice(0, 4),
+    [
+      { hostIndex: 2, command: 'close' },
+      { hostIndex: 3, command: 'open' },
+      { hostIndex: 3, command: 'close' },
+      { hostIndex: 4, command: 'login' },
+    ],
+  )
+  await p.close()
+}
+
+// 7. Issue #10 safety invariant: if tearing down the failed `open` host does not confirm
+//    cleanup, openOrLogin must NOT spawn a second host and must report cleanup unconfirmed.
+{
+  let spawns = 0
+  const spawn = (_file, args) => {
+    spawns++
+    const instance = args.at(-1)
+    const proc = new EventEmitter()
+    proc.stdout = new PassThrough(); proc.stderr = new PassThrough(); proc.stdin = new PassThrough(); proc.exitCode = null
+    proc.stdout.on('error', () => {}); proc.stderr.on('error', () => {}); proc.stdin.on('error', () => {})
+    const emit = (value) => { try { proc.stdout.write(JSON.stringify(value) + '\n') } catch {} }
+    let buffer = ''
+    proc.stdin.on('data', (chunk) => {
+      buffer += chunk
+      let end
+      while ((end = buffer.indexOf('\n')) >= 0) {
+        const req = JSON.parse(buffer.slice(0, end))
+        buffer = buffer.slice(end + 1)
+        if (req.command === 'open') {
+          queueMicrotask(() => emit({ id: req.id, result: { ok: false, error_code: 'task_desktop_connection_failed', message: 'connect failed' } }))
+        } else if (req.command === 'close') {
+          queueMicrotask(() => {
+            emit({ id: req.id, result: { ok: true, instance_id: instance } })
+            emit({ event: 'closed', instance_id: instance, result: { ok: false, message: 'cleanup unconfirmed' } })
+            proc.exitCode = 0
+            proc.emit('exit', 0); proc.stdout.end(); proc.emit('close', 0)
+          })
+        }
+      }
+    })
+    return proc
+  }
+  const p = createTaskDesktopProvider({ inspectSessions, spawn, inspectHost: () => ({ available: true }) })
+  const res = await p.execute('list_windows')
+  assert.equal(res.ok, false)
+  assert.equal(res.error_code, 'task_desktop_cleanup_unconfirmed', JSON.stringify(res))
+  assert.equal(spawns, 1, 'must never spawn a second host when cleanup of the first host is unconfirmed')
+}
+
+// 8. User-cancelled or unavailable login during `open` must NOT immediately re-prompt via `login`.
+for (const nonFallbackCode of ['task_desktop_login_cancelled', 'task_desktop_login_unavailable']) {
+  const seen = []
+  let spawns = 0
+  const spawn = (_file, args) => {
+    spawns++
+    const instance = args.at(-1)
+    const proc = new EventEmitter()
+    proc.stdout = new PassThrough(); proc.stderr = new PassThrough(); proc.stdin = new PassThrough(); proc.exitCode = null
+    proc.stdout.on('error', () => {}); proc.stderr.on('error', () => {}); proc.stdin.on('error', () => {})
+    const emit = (value) => { try { proc.stdout.write(JSON.stringify(value) + '\n') } catch {} }
+    let buffer = ''
+    proc.stdin.on('data', (chunk) => {
+      buffer += chunk
+      let end
+      while ((end = buffer.indexOf('\n')) >= 0) {
+        const req = JSON.parse(buffer.slice(0, end))
+        buffer = buffer.slice(end + 1)
+        seen.push(req.command)
+        if (req.command === 'open') {
+          queueMicrotask(() => emit({ id: req.id, result: { ok: false, error_code: nonFallbackCode, message: 'cancelled' } }))
+        } else if (req.command === 'close') {
+          queueMicrotask(() => {
+            emit({ id: req.id, result: { ok: true, instance_id: instance } })
+            emit({ event: 'closed', instance_id: instance, result: { ok: true, cleanup_confirmed: true } })
+            proc.exitCode = 0
+            proc.emit('exit', 0); proc.stdout.end(); proc.emit('close', 0)
+          })
+        }
+      }
+    })
+    return proc
+  }
+  const p = createTaskDesktopProvider({ inspectSessions, spawn, inspectHost: () => ({ available: true }) })
+  const res = await p.execute('list_windows')
+  assert.equal(res.ok, false)
+  assert.equal(res.error_code, nonFallbackCode)
+  assert.equal(spawns, 1)
+  assert.deepEqual(seen, ['open'])
+  await p.close()
+}
+
+console.log('task desktop recovery check PASSED (crashed host replaced, closed provider restarted, explicit close resets to idle, open->login resets failed host)')

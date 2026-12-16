@@ -678,6 +678,8 @@ sealed class DesktopWindow : Form
         if(!File.Exists(helperPath))return Program.Fail("task_desktop_helper_missing","缺少任务桌面执行工具。");
         var (credential,loginFailure)=await AcquireCredential();
         if(loginFailure!=null)return loginFailure;
+        bool usedSavedCredential=credential!=null;
+        int? disconnectReason=null;
         using var loginLifetime=credential;
         if(closing||lifetime.IsCancellationRequested||startupCancellation.IsCancellationRequested)return Program.Fail("task_desktop_closed","连接已取消，未创建 Windows 会话。");
         // Capture ownership after human setup, which can remain open for minutes.
@@ -718,7 +720,7 @@ sealed class DesktopWindow : Form
             // is the last chance to write markers before the shell's StartupTask runs.
             // Markers are attempted synchronously here rather than aborting on order.
             ComEventsHelper.Combine(view.Client,rdpEvents,3,new Action(()=>{PrepareStartupMarkers();StartupEvent("login_complete",childSession==uint.MaxValue?null:childSession);if(startupMarkersReady.Task.IsCompletedSuccessfully)loginCompleted.TrySetResult(true);if(!startupMarkersReady.Task.IsCompletedSuccessfully){startupTimer.Stop();startupCancellation.Cancel();startupMarkersReady.TrySetException(new InvalidOperationException("Windows 登录先于启动隔离完成，已拒绝继续启动工具。"));Error("启动隔离时序未验证成功，已停止任务。");}}));
-            ComEventsHelper.Combine(view.Client,rdpEvents,4,new Action<int>(reason=>{if(!closing){connected=false;paused=true;takeover=false;var error=new IOException("RDP 已断开，原因 "+reason+"；需要检查本机子会话和 Windows 登录条件。");rdpConnected.TrySetException(error);startupMarkersReady.TrySetException(error);workerReady.TrySetException(error);startupCancellation.Cancel();startupTimer.Stop();_=CancelWorker();Error(error.Message);}}));
+            ComEventsHelper.Combine(view.Client,rdpEvents,4,new Action<int>(reason=>{if(!closing){disconnectReason=reason;bool needsInitialLogin=!connected&&!windowsLoginRequested&&!usedSavedCredential&&reason==2055;connected=false;paused=true;takeover=false;var error=new IOException(needsInitialLogin?"尚未保存本机登录信息，需要完成首次 Windows 登录设置（RDP 原因 2055）。":"RDP 已断开，原因 "+reason+"；需要检查本机子会话和 Windows 登录条件。");rdpConnected.TrySetException(error);startupMarkersReady.TrySetException(error);workerReady.TrySetException(error);startupCancellation.Cancel();startupTimer.Stop();_=CancelWorker();Error(error.Message);}}));
             object yes=true;var extended=(Native.ExtendedSettings)view.Client;extended.SetProperty("ConnectToChildSession",ref yes);
             // Scaling must be set before Connect(); the property is a VARIANT whose
             // only accepted type is VT_UI4. A failure is not fatal: the session still
@@ -757,12 +759,13 @@ sealed class DesktopWindow : Form
             if(closing||!connected)throw new OperationCanceledException("任务窗口已停止。");
             return Snapshot();
         }catch(Exception e){string reason=startupMarkersReady.Task.Exception?.GetBaseException().Message??(e is OperationCanceledException?"任务桌面启动已取消。":e.Message);
+            bool needsInitialLogin=!connected&&!windowsLoginRequested&&!usedSavedCredential&&disconnectReason==2055;
             // A worker failure after Windows has logged on need not discard the
             // user's authenticated desktop. Keep it paused for an explicit retry.
             if(!(connected&&loginCompleted.Task.IsCompletedSuccessfully&&startupMarkersReady.Task.IsCompletedSuccessfully&&!startupCancellation.IsCancellationRequested&&!closing)){
                 startupCancellation.Cancel();startupTimer.Stop();try{if(view!=null)((dynamic)view.Client).Disconnect();}catch{}
             }
-            Error(reason);return Program.Fail("task_desktop_connection_failed",reason);
+            Error(reason);return Program.Fail(needsInitialLogin?"task_desktop_login_required":"task_desktop_connection_failed",reason);
         }
     }
     bool CanRetryWorker()=>connected&&!closing&&!workerAuthenticated&&writer==null&&pipe is {IsConnected:false}&&acceptWorkerTask is {IsCompleted:false}&&bootstrapTask is {IsCompleted:true}&&bootstrapCleanupConfirmed&&workerReady.Task.IsFaulted&&!startupCancellation.IsCancellationRequested;
