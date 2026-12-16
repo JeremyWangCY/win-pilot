@@ -1109,6 +1109,8 @@ static class Worker
         if(useNativeHelper){
             var npsi=new ProcessStartInfo(nativeHelperPath){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8};
             npsi.ArgumentList.Add("--server");
+            npsi.ArgumentList.Add("--parent-pid");
+            npsi.ArgumentList.Add(Environment.ProcessId.ToString());
             nativeHelper=Process.Start(npsi)!;_=nativeHelper.StandardError.ReadToEndAsync();
             nativeProtocol=new HelperProtocol(nativeHelper.StandardInput,nativeHelper.StandardOutput);
         }

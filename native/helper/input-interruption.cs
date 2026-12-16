@@ -16,10 +16,12 @@ public static class WinPilotInputMonitor
   private static Thread worker;
   private static uint threadId;
   private static IntPtr keyboardHook, mouseHook;
-  private static bool started, stopped, active, requiresObservation, dispatched;
-  private static long generation;
+  private static bool started, stopped, active, requiresObservation, dispatched, emergencyStop, escHeld;
+  private static long generation, lastEscDownMs;
   private static string failure;
   private static string cancellationPath;
+  private static readonly double MsPerTick = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+  private static long NowMs() { return (long)(System.Diagnostics.Stopwatch.GetTimestamp() * MsPerTick); }
 
   static WinPilotInputMonitor()
   {
@@ -30,8 +32,11 @@ public static class WinPilotInputMonitor
   public static bool HasDispatched { get { lock (State) { return dispatched; } } }
   public static void ConfigureCancellation(string path) { lock (State) { cancellationPath = path; if (!active) dispatched = false; } }
   public static void ClearCancellation() { lock (State) { cancellationPath = null; } }
+  public static void ClearEmergencyStop() { lock (State) { emergencyStop = false; lastEscDownMs = 0; escHeld = false; } }
   private static void CheckCancellation()
   {
+    if (emergencyStop)
+      throw new InvalidOperationException("emergency_stop: user pressed Escape twice to halt Win-Pilot");
     if (!string.IsNullOrEmpty(cancellationPath) && File.Exists(cancellationPath))
       throw new InvalidOperationException("operation_cancelled: stop cancelled the active action");
   }
@@ -103,6 +108,7 @@ public static class WinPilotInputMonitor
       // Checking and clearing under the callback's lock closes the re-arm race.
       if (active || observedGeneration != generation) return false;
       requiresObservation = false;
+      emergencyStop = false;
       Interrupted.Reset();
       return true;
     }
@@ -192,11 +198,47 @@ public static class WinPilotInputMonitor
     }
   }
 
+  // Hardware kill-switch: double-tapping Escape within 450ms always halts
+  // active automation (even when ignoreUserInput is enabled). Key-repeat while
+  // holding Escape is ignored via escHeld.
+  public static void RecordKeyEvent(int msg, int vkCode, IntPtr extraInfo, long nowMs)
+  {
+    if (extraInfo == SelfTag) return;
+    if (vkCode == 0x1B)
+    {
+      if (msg == 0x0101 || msg == 0x0105)
+      {
+        lock (State) { escHeld = false; }
+      }
+      else if (msg == 0x0100 || msg == 0x0104)
+      {
+        lock (State)
+        {
+          if (!escHeld)
+          {
+            escHeld = true;
+            if (lastEscDownMs > 0 && nowMs - lastEscDownMs >= 20 && nowMs - lastEscDownMs <= 450)
+            {
+              emergencyStop = true;
+              lastEscDownMs = 0;
+              generation++;
+              requiresObservation = true;
+              Interrupted.Set();
+              return;
+            }
+            lastEscDownMs = nowMs;
+          }
+        }
+      }
+    }
+    RecordInput(extraInfo);
+  }
+
   private static IntPtr KeyboardHook(int code, IntPtr message, IntPtr data)
   {
     if (code >= 0)
     {
-      try { RecordInput(Marshal.ReadIntPtr(data, 16)); }
+      try { RecordKeyEvent(message.ToInt32(), Marshal.ReadInt32(data, 0), Marshal.ReadIntPtr(data, 16), NowMs()); }
       catch { CallbackFailed(); }
     }
     return CallNextHookEx(IntPtr.Zero, code, message, data);

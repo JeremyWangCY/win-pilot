@@ -1,4 +1,4 @@
-function Get-PayloadValue {
+﻿function Get-PayloadValue {
   param([string]$Name)
   if ($null -ne $script:payload -and $script:payload.PSObject.Properties[$Name]) {
     return $script:payload.$Name
@@ -748,7 +748,8 @@ function Get-SubtreeElements {
     while ($queue.Count -gt 0 -and $children.Count -lt $Limit) {
       $entry = $queue.Dequeue()
       if ([int]$entry.depth -ge $MaxDepth) { continue }
-      $child = $walker.GetFirstChild($entry.element)
+      $child = $null
+      try { $child = $walker.GetFirstChild($entry.element) } catch { $script:lastHasUnreadableElements = $true; $child = $null }
       while ($null -ne $child -and $children.Count -lt $Limit) {
         $children.Add($child)
         $nextDepth = [int]$entry.depth + 1
@@ -757,17 +758,22 @@ function Get-SubtreeElements {
           try {
             $ct = [string]$child.Current.ControlType.ProgrammaticName
             if ($ct -eq 'ControlType.Tree' -or $ct -eq 'ControlType.List') { $pruneSubtree = $true }
-          } catch { }
+          } catch { $script:lastHasUnreadableElements = $true }
         }
         if (-not $pruneSubtree) {
           $queue.Enqueue([PSCustomObject]@{ element = $child; depth = $nextDepth })
         }
-        $child = $walker.GetNextSibling($child)
+        try { $child = $walker.GetNextSibling($child) } catch { $script:lastHasUnreadableElements = $true; $child = $null }
       }
     }
     return ,$children
   }
-  return ,($Root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition))
+  try {
+    return ,($Root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition))
+  } catch {
+    $script:lastHasUnreadableElements = $true
+    return ,@()
+  }
 }
 
 function Format-AccessibilityTree {
@@ -843,6 +849,8 @@ function Get-AccessibilityTree {
   $script:cachedElements = @{}
   $script:cachedIdentities = @{}
   $script:lastWrappersSkipped = 0
+  $script:lastHasUnreadableElements = $false
+  $script:lastTreeTruncated = $false
   $windowIndexKey = ('{0}:{1}' -f $Hwnd.ToInt64(), (Get-WindowObservationFingerprint $Hwnd))
   $seenIds = @{}
   $windowCapabilityMap = @{}
@@ -856,18 +864,24 @@ function Get-AccessibilityTree {
   $collectLimit = if ($effectiveMaxDepth -gt 0) { [Math]::Min([Math]::Max($MaxElements * 4, 2000), 8000) } else { $MaxElements }
   $children = Get-SubtreeElements -Root $aeRoot -MaxDepth $effectiveMaxDepth -Limit $collectLimit -CommonDialog:$CommonDialog
   if ($null -eq $children) { $children = @() }
+  if ($effectiveMaxDepth -gt 0 -and $children.Count -ge $collectLimit) { $script:lastTreeTruncated = $true }
   $out = New-Object System.Collections.Generic.List[object]
   $seq = 0
   $wrappersSkipped = 0
   $windowClassName = Get-WindowClassName -Hwnd $Hwnd
   foreach ($el in $children) {
-    if ($out.Count -ge $MaxElements) { break }
+    if ($out.Count -ge $MaxElements) { $script:lastTreeTruncated = $true; break }
     $seq++
-    $cur = $el.Current
-    $rect = $cur.BoundingRectangle
-    $name = if ($null -ne $cur.Name) { [string]$cur.Name } else { '' }
-    $autoId = if ($null -ne $cur.AutomationId) { [string]$cur.AutomationId } else { '' }
-    $role = [string]$cur.ControlType.ProgrammaticName
+    try {
+      $cur = $el.Current
+      $rect = $cur.BoundingRectangle
+      $name = if ($null -ne $cur.Name) { [string]$cur.Name } else { '' }
+      $autoId = if ($null -ne $cur.AutomationId) { [string]$cur.AutomationId } else { '' }
+      $role = [string]$cur.ControlType.ProgrammaticName
+    } catch {
+      $script:lastHasUnreadableElements = $true
+      continue
+    }
     $value = ''
     $vp = $null
     $canSetValue = $false

@@ -760,7 +760,12 @@ function Invoke-ActionRequest {
     switch ($Action) {
     'stop' {
       try { Release-OwnedBackgroundButtons }
-      finally { [DshWin32]::ReleaseOwnedInput() }
+      finally {
+        [DshWin32]::ReleaseOwnedInput()
+        if (('WinPilotInputMonitor' -as [type]) -and [WinPilotInputMonitor].GetMethod('ClearEmergencyStop')) {
+          [WinPilotInputMonitor]::ClearEmergencyStop()
+        }
+      }
       $script:accessibilityHistory = @{}
       $script:elementIndexHistory = @{}
       $result.stopped = $true
@@ -841,6 +846,7 @@ function Invoke-ActionRequest {
       $result.elements = $st.elements
       $result.element_count = $st.element_count
       if ($st.wrappers_skipped -gt 0) { $result.wrappers_skipped = [int]$st.wrappers_skipped }
+      if ($st.has_unreadable_elements) { $result.has_unreadable_elements = $true }
       if ($st.skeleton) { $result.skeleton = $true }
       if ($st.root_element_id) { $result.root_element_id = $st.root_element_id }
       $result.accessibility_status = $st.accessibility_status
@@ -857,6 +863,8 @@ function Invoke-ActionRequest {
         # DSH callers that need structured fields.
         $a11y = @{ status = $st.accessibility_status; format = $st.accessibility_format; tree_shown_to_model = $st.tree_shown_to_model; base_revision = $st.accessibility_base_revision; revision = $st.accessibility_revision; delta = $st.accessibility_delta; tree = $st.accessibility_tree; document_text = $st.document_text; focused_element = $st.focused_element; selected_text = $st.selected_text; selected_elements = $st.selected_elements }
         if ($st.wrappers_skipped -gt 0) { $a11y.wrappers_skipped = [int]$st.wrappers_skipped }
+        if ($st.has_unreadable_elements) { $a11y.has_unreadable_elements = $true }
+        if ($st.truncated) { $a11y.truncated = $true }
         if ($st.skeleton) { $a11y.skeleton = $true }
         if ($st.root_element_id) { $a11y.root_element_id = $st.root_element_id }
         $a11y
@@ -2597,7 +2605,7 @@ catch {
     $result.foreground_diagnostics = $script:lastForegroundDiagnostics
     $script:lastForegroundDiagnostics = $null
   }
-  if ($result.message -match '(user_input_interrupted|observation_required|input_monitor_unavailable|operation_cancelled):') {
+  if ($result.message -match '(emergency_stop|user_input_interrupted|observation_required|input_monitor_unavailable|operation_cancelled):') {
     $result.error_code = $Matches[1]
     $result.action_sent = [WinPilotInputMonitor]::HasDispatched
     $result.needs_observation = $true
@@ -2678,7 +2686,7 @@ finally {
     $result.needs_observation = -not [bool]$result.verified
   } elseif (-not $result.ok) {
     $result.outcome = 'unknown'
-    if ($result.error_code -in @('user_input_interrupted', 'observation_required', 'input_monitor_unavailable', 'operation_cancelled')) {
+    if ($result.error_code -in @('emergency_stop', 'user_input_interrupted', 'observation_required', 'input_monitor_unavailable', 'operation_cancelled')) {
       if (-not $result.action_sent) { $result.outcome = 'not_executed' }
     } elseif ($result.error_code -eq 'wait_condition_timeout') {
       # This is an observed, bounded read-only condition failure, not an

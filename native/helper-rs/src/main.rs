@@ -474,13 +474,47 @@ fn dispatch(engine: &mut Option<UiaEngine>, req: &Value) -> Value {
     reply
 }
 
+fn spawn_parent_watchdog(parent_pid: u32) {
+    if parent_pid == 0 {
+        return;
+    }
+    std::thread::spawn(move || unsafe {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{
+            OpenProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE,
+        };
+        match OpenProcess(PROCESS_SYNCHRONIZE, false, parent_pid) {
+            Ok(handle) => {
+                let _ = WaitForSingleObject(handle, INFINITE);
+                let _ = CloseHandle(handle);
+                std::process::exit(0);
+            }
+            Err(_) => {
+                // Parent process is already gone; exit immediately to avoid zombies.
+                std::process::exit(0);
+            }
+        }
+    });
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let is_server = args.iter().any(|a| a == "--server" || a == "-Server");
+    let mut parent_pid: Option<u32> = None;
+    for i in 1..args.len() {
+        if (args[i] == "--parent-pid" || args[i] == "-ParentPid") && i + 1 < args.len() {
+            if let Ok(pid) = args[i + 1].parse::<u32>() {
+                parent_pid = Some(pid);
+            }
+        }
+    }
 
     let mut engine: Option<UiaEngine> = None;
 
     if is_server {
+        if let Some(ppid) = parent_pid {
+            spawn_parent_watchdog(ppid);
+        }
         let stdin = io::stdin();
         let stdout = io::stdout();
         let mut out = io::BufWriter::new(stdout.lock());

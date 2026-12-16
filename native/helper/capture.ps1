@@ -54,7 +54,7 @@ function Get-WgcCaptureServer {
 
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $exe
-  $psi.Arguments = '--server'
+  $psi.Arguments = "--server --parent-pid $PID"
   $psi.UseShellExecute = $false
   $psi.CreateNoWindow = $true
   $psi.RedirectStandardInput = $true
@@ -271,6 +271,8 @@ function Do-AppState {
     $treeDepth = if ($isCommonDialog) { 10 } else { 0 }
     $tree = Get-AccessibilityTree $win.Hwnd -WinRect $win.Rect -MaxDepth $treeDepth -Skeleton:$Skeleton -RootElement $rootElement -CommonDialog:$isCommonDialog
     $wrappersSkipped = [int]$script:lastWrappersSkipped
+    $hasUnreadableElements = [bool]$script:lastHasUnreadableElements
+    $treeTruncated = [bool]$script:lastTreeTruncated
     $bestCachedElements = $script:cachedElements
     $bestCachedIdentities = $script:cachedIdentities
     # DESK-03: a freshly launched Win11 Notepad (and several WinUI apps) can
@@ -301,6 +303,8 @@ function Do-AppState {
         if ($retryTree.Count -gt $tree.Count) {
           $tree = $retryTree
           $wrappersSkipped = [int]$script:lastWrappersSkipped
+          $hasUnreadableElements = [bool]$script:lastHasUnreadableElements
+          $treeTruncated = [bool]$script:lastTreeTruncated
           $bestCachedElements = $script:cachedElements
           $bestCachedIdentities = $script:cachedIdentities
         }
@@ -386,6 +390,8 @@ function Do-AppState {
     elements = $tree
     element_count = $tree.Count
     wrappers_skipped = $wrappersSkipped
+    has_unreadable_elements = [bool]$hasUnreadableElements
+    truncated = [bool]$treeTruncated
     skeleton = $Skeleton
     root_element_id = $RootElementId
     accessibility_status = $accessibilityStatus

@@ -367,6 +367,8 @@ impl UiaEngine {
         let mut identities = HashMap::new();
         let mut by_id = HashMap::new();
         let mut wrappers_skipped = 0usize;
+        let mut has_unreadable_elements = false;
+        let mut truncated = false;
 
         if include_text {
             let candidates: Vec<IUIAutomationElement> = unsafe {
@@ -378,14 +380,16 @@ impl UiaEngine {
                         queue.push_back((root_el.clone(), 0));
                         while let Some((node, depth)) = queue.pop_front() {
                             if depth >= 4 || out.len() >= MAX_ELEMENTS {
+                                if out.len() >= MAX_ELEMENTS {
+                                    truncated = true;
+                                }
                                 continue;
                             }
-                            if let Ok(mut child) =
-                                walker.GetFirstChildElementBuildCache(&node, &self.cache_req)
-                            {
-                                loop {
+                            match walker.GetFirstChildElementBuildCache(&node, &self.cache_req) {
+                                Ok(mut child) => loop {
                                     out.push(child.clone());
                                     if out.len() >= MAX_ELEMENTS {
+                                        truncated = true;
                                         break;
                                     }
                                     queue.push_back((child.clone(), depth + 1));
@@ -393,27 +397,44 @@ impl UiaEngine {
                                         .GetNextSiblingElementBuildCache(&child, &self.cache_req)
                                     {
                                         Ok(next) => child = next,
-                                        Err(_) => break,
+                                        Err(e) => {
+                                            if e.code().0 != 0 {
+                                                has_unreadable_elements = true;
+                                            }
+                                            break;
+                                        }
+                                    }
+                                },
+                                Err(e) => {
+                                    if e.code().0 != 0 {
+                                        has_unreadable_elements = true;
                                     }
                                 }
                             }
                         }
+                    } else {
+                        has_unreadable_elements = true;
                     }
                     out
                 } else {
                     // SINGLE cross-process COM RPC fetching ALL descendants + ALL cached properties!
                     let mut out = Vec::new();
                     if let Ok(cond) = self.uia.CreateTrueCondition() {
-                        if let Ok(arr) =
-                            root_el.FindAllBuildCache(TreeScope_Descendants, &cond, &self.cache_req)
+                        match root_el.FindAllBuildCache(TreeScope_Descendants, &cond, &self.cache_req)
                         {
-                            let len = arr.Length().unwrap_or(0);
-                            for i in 0..len {
-                                if let Ok(el) = arr.GetElement(i) {
-                                    out.push(el);
+                            Ok(arr) => {
+                                let len = arr.Length().unwrap_or(0);
+                                for i in 0..len {
+                                    match arr.GetElement(i) {
+                                        Ok(el) => out.push(el),
+                                        Err(_) => has_unreadable_elements = true,
+                                    }
                                 }
                             }
+                            Err(_) => has_unreadable_elements = true,
                         }
+                    } else {
+                        has_unreadable_elements = true;
                     }
                     out
                 }
@@ -422,15 +443,23 @@ impl UiaEngine {
             let mut next_index = 1i32;
             for el in candidates {
                 if elements_json.len() >= MAX_ELEMENTS {
+                    truncated = true;
                     break;
                 }
-                let name = unsafe { el.CachedName().map(|b| b.to_string()).unwrap_or_default() };
+                let ctrl_type_res = unsafe { el.CachedControlType() };
+                let name_res = unsafe { el.CachedName() };
+                let rect_res = unsafe { el.CachedBoundingRectangle() };
+                if ctrl_type_res.is_err() && name_res.is_err() && rect_res.is_err() {
+                    has_unreadable_elements = true;
+                    continue;
+                }
+                let name = name_res.map(|b| b.to_string()).unwrap_or_default();
                 let auto_id = unsafe {
                     el.CachedAutomationId()
                         .map(|b| b.to_string())
                         .unwrap_or_default()
                 };
-                let ctrl_type = unsafe { el.CachedControlType().map(|c| c.0).unwrap_or(50025) };
+                let ctrl_type = ctrl_type_res.map(|c| c.0).unwrap_or(50025);
                 let role = Self::control_type_name(ctrl_type);
                 let enabled = unsafe { el.CachedIsEnabled().map(|b| b.as_bool()).unwrap_or(true) };
                 let offscreen = unsafe {
@@ -444,7 +473,7 @@ impl UiaEngine {
                         .map(|h| h.0 as isize)
                         .unwrap_or(0)
                 };
-                let rect = unsafe { el.CachedBoundingRectangle().unwrap_or_default() };
+                let rect = rect_res.unwrap_or_default();
                 let w = (rect.right - rect.left).max(0);
                 let h = (rect.bottom - rect.top).max(0);
 
@@ -646,6 +675,17 @@ impl UiaEngine {
         });
         if wrappers_skipped > 0 {
             out["wrappers_skipped"] = json!(wrappers_skipped);
+        }
+        if has_unreadable_elements {
+            out["has_unreadable_elements"] = json!(true);
+            if let Some(a11y) = out.get_mut("accessibility").and_then(|v| v.as_object_mut()) {
+                a11y.insert("has_unreadable_elements".to_string(), json!(true));
+            }
+        }
+        if truncated {
+            if let Some(a11y) = out.get_mut("accessibility").and_then(|v| v.as_object_mut()) {
+                a11y.insert("truncated".to_string(), json!(true));
+            }
         }
         if skeleton {
             out["skeleton"] = json!(true);

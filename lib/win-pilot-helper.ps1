@@ -104,10 +104,12 @@ public static class WinPilotInputMonitor
   private static Thread worker;
   private static uint threadId;
   private static IntPtr keyboardHook, mouseHook;
-  private static bool started, stopped, active, requiresObservation, dispatched;
-  private static long generation;
+  private static bool started, stopped, active, requiresObservation, dispatched, emergencyStop, escHeld;
+  private static long generation, lastEscDownMs;
   private static string failure;
   private static string cancellationPath;
+  private static readonly double MsPerTick = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+  private static long NowMs() { return (long)(System.Diagnostics.Stopwatch.GetTimestamp() * MsPerTick); }
 
   static WinPilotInputMonitor()
   {
@@ -118,8 +120,11 @@ public static class WinPilotInputMonitor
   public static bool HasDispatched { get { lock (State) { return dispatched; } } }
   public static void ConfigureCancellation(string path) { lock (State) { cancellationPath = path; if (!active) dispatched = false; } }
   public static void ClearCancellation() { lock (State) { cancellationPath = null; } }
+  public static void ClearEmergencyStop() { lock (State) { emergencyStop = false; lastEscDownMs = 0; escHeld = false; } }
   private static void CheckCancellation()
   {
+    if (emergencyStop)
+      throw new InvalidOperationException("emergency_stop: user pressed Escape twice to halt Win-Pilot");
     if (!string.IsNullOrEmpty(cancellationPath) && File.Exists(cancellationPath))
       throw new InvalidOperationException("operation_cancelled: stop cancelled the active action");
   }
@@ -191,6 +196,7 @@ public static class WinPilotInputMonitor
       // Checking and clearing under the callback's lock closes the re-arm race.
       if (active || observedGeneration != generation) return false;
       requiresObservation = false;
+      emergencyStop = false;
       Interrupted.Reset();
       return true;
     }
@@ -280,11 +286,47 @@ public static class WinPilotInputMonitor
     }
   }
 
+  // Hardware kill-switch: double-tapping Escape within 450ms always halts
+  // active automation (even when ignoreUserInput is enabled). Key-repeat while
+  // holding Escape is ignored via escHeld.
+  public static void RecordKeyEvent(int msg, int vkCode, IntPtr extraInfo, long nowMs)
+  {
+    if (extraInfo == SelfTag) return;
+    if (vkCode == 0x1B)
+    {
+      if (msg == 0x0101 || msg == 0x0105)
+      {
+        lock (State) { escHeld = false; }
+      }
+      else if (msg == 0x0100 || msg == 0x0104)
+      {
+        lock (State)
+        {
+          if (!escHeld)
+          {
+            escHeld = true;
+            if (lastEscDownMs > 0 && nowMs - lastEscDownMs >= 20 && nowMs - lastEscDownMs <= 450)
+            {
+              emergencyStop = true;
+              lastEscDownMs = 0;
+              generation++;
+              requiresObservation = true;
+              Interrupted.Set();
+              return;
+            }
+            lastEscDownMs = nowMs;
+          }
+        }
+      }
+    }
+    RecordInput(extraInfo);
+  }
+
   private static IntPtr KeyboardHook(int code, IntPtr message, IntPtr data)
   {
     if (code >= 0)
     {
-      try { RecordInput(Marshal.ReadIntPtr(data, 16)); }
+      try { RecordKeyEvent(message.ToInt32(), Marshal.ReadInt32(data, 0), Marshal.ReadIntPtr(data, 16), NowMs()); }
       catch { CallbackFailed(); }
     }
     return CallNextHookEx(IntPtr.Zero, code, message, data);
@@ -2108,7 +2150,8 @@ function Get-SubtreeElements {
     while ($queue.Count -gt 0 -and $children.Count -lt $Limit) {
       $entry = $queue.Dequeue()
       if ([int]$entry.depth -ge $MaxDepth) { continue }
-      $child = $walker.GetFirstChild($entry.element)
+      $child = $null
+      try { $child = $walker.GetFirstChild($entry.element) } catch { $script:lastHasUnreadableElements = $true; $child = $null }
       while ($null -ne $child -and $children.Count -lt $Limit) {
         $children.Add($child)
         $nextDepth = [int]$entry.depth + 1
@@ -2117,17 +2160,22 @@ function Get-SubtreeElements {
           try {
             $ct = [string]$child.Current.ControlType.ProgrammaticName
             if ($ct -eq 'ControlType.Tree' -or $ct -eq 'ControlType.List') { $pruneSubtree = $true }
-          } catch { }
+          } catch { $script:lastHasUnreadableElements = $true }
         }
         if (-not $pruneSubtree) {
           $queue.Enqueue([PSCustomObject]@{ element = $child; depth = $nextDepth })
         }
-        $child = $walker.GetNextSibling($child)
+        try { $child = $walker.GetNextSibling($child) } catch { $script:lastHasUnreadableElements = $true; $child = $null }
       }
     }
     return ,$children
   }
-  return ,($Root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition))
+  try {
+    return ,($Root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition))
+  } catch {
+    $script:lastHasUnreadableElements = $true
+    return ,@()
+  }
 }
 
 function Format-AccessibilityTree {
@@ -2203,6 +2251,8 @@ function Get-AccessibilityTree {
   $script:cachedElements = @{}
   $script:cachedIdentities = @{}
   $script:lastWrappersSkipped = 0
+  $script:lastHasUnreadableElements = $false
+  $script:lastTreeTruncated = $false
   $windowIndexKey = ('{0}:{1}' -f $Hwnd.ToInt64(), (Get-WindowObservationFingerprint $Hwnd))
   $seenIds = @{}
   $windowCapabilityMap = @{}
@@ -2216,18 +2266,24 @@ function Get-AccessibilityTree {
   $collectLimit = if ($effectiveMaxDepth -gt 0) { [Math]::Min([Math]::Max($MaxElements * 4, 2000), 8000) } else { $MaxElements }
   $children = Get-SubtreeElements -Root $aeRoot -MaxDepth $effectiveMaxDepth -Limit $collectLimit -CommonDialog:$CommonDialog
   if ($null -eq $children) { $children = @() }
+  if ($effectiveMaxDepth -gt 0 -and $children.Count -ge $collectLimit) { $script:lastTreeTruncated = $true }
   $out = New-Object System.Collections.Generic.List[object]
   $seq = 0
   $wrappersSkipped = 0
   $windowClassName = Get-WindowClassName -Hwnd $Hwnd
   foreach ($el in $children) {
-    if ($out.Count -ge $MaxElements) { break }
+    if ($out.Count -ge $MaxElements) { $script:lastTreeTruncated = $true; break }
     $seq++
-    $cur = $el.Current
-    $rect = $cur.BoundingRectangle
-    $name = if ($null -ne $cur.Name) { [string]$cur.Name } else { '' }
-    $autoId = if ($null -ne $cur.AutomationId) { [string]$cur.AutomationId } else { '' }
-    $role = [string]$cur.ControlType.ProgrammaticName
+    try {
+      $cur = $el.Current
+      $rect = $cur.BoundingRectangle
+      $name = if ($null -ne $cur.Name) { [string]$cur.Name } else { '' }
+      $autoId = if ($null -ne $cur.AutomationId) { [string]$cur.AutomationId } else { '' }
+      $role = [string]$cur.ControlType.ProgrammaticName
+    } catch {
+      $script:lastHasUnreadableElements = $true
+      continue
+    }
     $value = ''
     $vp = $null
     $canSetValue = $false
@@ -3379,7 +3435,7 @@ function Get-WgcCaptureServer {
 
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $exe
-  $psi.Arguments = '--server'
+  $psi.Arguments = "--server --parent-pid $PID"
   $psi.UseShellExecute = $false
   $psi.CreateNoWindow = $true
   $psi.RedirectStandardInput = $true
@@ -3596,6 +3652,8 @@ function Do-AppState {
     $treeDepth = if ($isCommonDialog) { 10 } else { 0 }
     $tree = Get-AccessibilityTree $win.Hwnd -WinRect $win.Rect -MaxDepth $treeDepth -Skeleton:$Skeleton -RootElement $rootElement -CommonDialog:$isCommonDialog
     $wrappersSkipped = [int]$script:lastWrappersSkipped
+    $hasUnreadableElements = [bool]$script:lastHasUnreadableElements
+    $treeTruncated = [bool]$script:lastTreeTruncated
     $bestCachedElements = $script:cachedElements
     $bestCachedIdentities = $script:cachedIdentities
     # DESK-03: a freshly launched Win11 Notepad (and several WinUI apps) can
@@ -3626,6 +3684,8 @@ function Do-AppState {
         if ($retryTree.Count -gt $tree.Count) {
           $tree = $retryTree
           $wrappersSkipped = [int]$script:lastWrappersSkipped
+          $hasUnreadableElements = [bool]$script:lastHasUnreadableElements
+          $treeTruncated = [bool]$script:lastTreeTruncated
           $bestCachedElements = $script:cachedElements
           $bestCachedIdentities = $script:cachedIdentities
         }
@@ -3711,6 +3771,8 @@ function Do-AppState {
     elements = $tree
     element_count = $tree.Count
     wrappers_skipped = $wrappersSkipped
+    has_unreadable_elements = [bool]$hasUnreadableElements
+    truncated = [bool]$treeTruncated
     skeleton = $Skeleton
     root_element_id = $RootElementId
     accessibility_status = $accessibilityStatus
@@ -4494,7 +4556,12 @@ function Invoke-ActionRequest {
     switch ($Action) {
     'stop' {
       try { Release-OwnedBackgroundButtons }
-      finally { [DshWin32]::ReleaseOwnedInput() }
+      finally {
+        [DshWin32]::ReleaseOwnedInput()
+        if (('WinPilotInputMonitor' -as [type]) -and [WinPilotInputMonitor].GetMethod('ClearEmergencyStop')) {
+          [WinPilotInputMonitor]::ClearEmergencyStop()
+        }
+      }
       $script:accessibilityHistory = @{}
       $script:elementIndexHistory = @{}
       $result.stopped = $true
@@ -4575,6 +4642,7 @@ function Invoke-ActionRequest {
       $result.elements = $st.elements
       $result.element_count = $st.element_count
       if ($st.wrappers_skipped -gt 0) { $result.wrappers_skipped = [int]$st.wrappers_skipped }
+      if ($st.has_unreadable_elements) { $result.has_unreadable_elements = $true }
       if ($st.skeleton) { $result.skeleton = $true }
       if ($st.root_element_id) { $result.root_element_id = $st.root_element_id }
       $result.accessibility_status = $st.accessibility_status
@@ -4591,6 +4659,8 @@ function Invoke-ActionRequest {
         # DSH callers that need structured fields.
         $a11y = @{ status = $st.accessibility_status; format = $st.accessibility_format; tree_shown_to_model = $st.tree_shown_to_model; base_revision = $st.accessibility_base_revision; revision = $st.accessibility_revision; delta = $st.accessibility_delta; tree = $st.accessibility_tree; document_text = $st.document_text; focused_element = $st.focused_element; selected_text = $st.selected_text; selected_elements = $st.selected_elements }
         if ($st.wrappers_skipped -gt 0) { $a11y.wrappers_skipped = [int]$st.wrappers_skipped }
+        if ($st.has_unreadable_elements) { $a11y.has_unreadable_elements = $true }
+        if ($st.truncated) { $a11y.truncated = $true }
         if ($st.skeleton) { $a11y.skeleton = $true }
         if ($st.root_element_id) { $a11y.root_element_id = $st.root_element_id }
         $a11y
@@ -6331,7 +6401,7 @@ catch {
     $result.foreground_diagnostics = $script:lastForegroundDiagnostics
     $script:lastForegroundDiagnostics = $null
   }
-  if ($result.message -match '(user_input_interrupted|observation_required|input_monitor_unavailable|operation_cancelled):') {
+  if ($result.message -match '(emergency_stop|user_input_interrupted|observation_required|input_monitor_unavailable|operation_cancelled):') {
     $result.error_code = $Matches[1]
     $result.action_sent = [WinPilotInputMonitor]::HasDispatched
     $result.needs_observation = $true
@@ -6412,7 +6482,7 @@ finally {
     $result.needs_observation = -not [bool]$result.verified
   } elseif (-not $result.ok) {
     $result.outcome = 'unknown'
-    if ($result.error_code -in @('user_input_interrupted', 'observation_required', 'input_monitor_unavailable', 'operation_cancelled')) {
+    if ($result.error_code -in @('emergency_stop', 'user_input_interrupted', 'observation_required', 'input_monitor_unavailable', 'operation_cancelled')) {
       if (-not $result.action_sent) { $result.outcome = 'not_executed' }
     } elseif ($result.error_code -eq 'wait_condition_timeout') {
       # This is an observed, bounded read-only condition failure, not an

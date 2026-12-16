@@ -284,12 +284,38 @@ static class Program
         }
     }
 
+    private static void StartParentWatchdog(int parentPid)
+    {
+        if (parentPid <= 0) return;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                using var parent = Process.GetProcessById(parentPid);
+                parent.WaitForExit();
+            }
+            catch { }
+            Environment.Exit(0);
+        }) { IsBackground = true, Name = "ParentWatchdog" };
+        thread.Start();
+    }
+
     public static async Task<int> Main(string[] args)
     {
-        if (args.Length == 1 && args[0] == "--server") return await RunServerAsync();
+        if (args.Length >= 1 && args[0] == "--server")
+        {
+            if (args.Length == 3 && args[1] == "--parent-pid" && int.TryParse(args[2], out var parentPid))
+                StartParentWatchdog(parentPid);
+            else if (args.Length != 1)
+            {
+                Console.Error.WriteLine("usage: win-pilot-wgc <hwnd> <png-path> | --server [--parent-pid <pid>]");
+                return 2;
+            }
+            return await RunServerAsync();
+        }
         if (args.Length != 2 || !long.TryParse(args[0], out var hwndValue) || string.IsNullOrWhiteSpace(args[1]))
         {
-            Console.Error.WriteLine("usage: win-pilot-wgc <hwnd> <png-path> | --server");
+            Console.Error.WriteLine("usage: win-pilot-wgc <hwnd> <png-path> | --server [--parent-pid <pid>]");
             return 2;
         }
 

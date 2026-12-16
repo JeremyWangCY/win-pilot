@@ -89,6 +89,30 @@ try {
   [WinPilotInputMonitor]::Check()
   [WinPilotInputMonitor]::EndAction()
 
+  # Double-tap Escape emergency stop works even when ignoreUserInput is enabled,
+  # while single Esc, held key-repeat, and SelfTag Esc do not trigger it.
+  [WinPilotInputMonitor]::SetIgnoreUserInput($true)
+  [WinPilotInputMonitor]::BeginAction()
+  [WinPilotInputMonitor]::RecordKeyEvent(0x0100, 0x1B, [WinPilotInputMonitor]::SelfTag, 1000)
+  [WinPilotInputMonitor]::RecordKeyEvent(0x0101, 0x1B, [WinPilotInputMonitor]::SelfTag, 1050)
+  [WinPilotInputMonitor]::RecordKeyEvent(0x0100, 0x1B, [WinPilotInputMonitor]::SelfTag, 1100)
+  [WinPilotInputMonitor]::Check()
+  # Single Esc + held key-repeat without key-up must not trigger emergency_stop.
+  [WinPilotInputMonitor]::RecordKeyEvent(0x0100, 0x1B, [IntPtr]::Zero, 2000)
+  [WinPilotInputMonitor]::RecordKeyEvent(0x0100, 0x1B, [IntPtr]::Zero, 2100)
+  [WinPilotInputMonitor]::RecordKeyEvent(0x0101, 0x1B, [IntPtr]::Zero, 2150)
+  [WinPilotInputMonitor]::Check()
+  # Second distinct Esc within 450ms must trigger emergency_stop.
+  [WinPilotInputMonitor]::RecordKeyEvent(0x0100, 0x1B, [IntPtr]::Zero, 2250)
+  [WinPilotInputMonitor]::RecordKeyEvent(0x0101, 0x1B, [IntPtr]::Zero, 2280)
+  Assert-Error { [WinPilotInputMonitor]::Check() } 'emergency_stop:'
+  [WinPilotInputMonitor]::EndAction()
+  Assert-Error { [WinPilotInputMonitor]::BeginAction() } 'emergency_stop:'
+  [WinPilotInputMonitor]::ClearEmergencyStop()
+  [WinPilotInputMonitor]::SetIgnoreUserInput($false)
+  $afterStop = [WinPilotInputMonitor]::BeginObservation()
+  Assert-True ([WinPilotInputMonitor]::AcceptObservation($afterStop)) 'Fresh observation after ClearEmergencyStop must re-arm guarded input'
+
   [WinPilotInputMonitor]::BeginAction()
   [WinPilotInputMonitor]::Stop()
   Assert-Error { [WinPilotInputMonitor]::Check() } 'input_monitor_unavailable:'
