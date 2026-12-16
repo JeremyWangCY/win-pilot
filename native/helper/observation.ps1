@@ -1,4 +1,4 @@
-﻿function Get-PayloadValue {
+function Get-PayloadValue {
   param([string]$Name)
   if ($null -ne $script:payload -and $script:payload.PSObject.Properties[$Name]) {
     return $script:payload.$Name

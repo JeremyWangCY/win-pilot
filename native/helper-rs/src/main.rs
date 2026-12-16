@@ -6,8 +6,74 @@ mod win32;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 use uia::UiaEngine;
+
+static EMERGENCY_STOP: AtomicBool = AtomicBool::new(false);
+static ESC_HELD: AtomicBool = AtomicBool::new(false);
+static LAST_ESC_DOWN_MS: AtomicU64 = AtomicU64::new(0);
+static START_INSTANT: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+fn now_ms() -> u64 {
+    START_INSTANT
+        .get_or_init(Instant::now)
+        .elapsed()
+        .as_millis() as u64
+        + 1
+}
+
+fn record_esc_key_event(msg: u32, vk_code: u32, extra_info: usize, ts_ms: u64) {
+    if extra_info == input::WIN_PILOT_SELF_TAG || vk_code != 0x1B {
+        return;
+    }
+    if msg == 0x0101 || msg == 0x0105 {
+        ESC_HELD.store(false, Ordering::Relaxed);
+    } else if msg == 0x0100 || msg == 0x0104 {
+        if !ESC_HELD.swap(true, Ordering::Relaxed) {
+            let prev = LAST_ESC_DOWN_MS.load(Ordering::Relaxed);
+            if prev > 0 && ts_ms >= prev + 20 && ts_ms <= prev + 450 {
+                EMERGENCY_STOP.store(true, Ordering::Release);
+                LAST_ESC_DOWN_MS.store(0, Ordering::Relaxed);
+            } else {
+                LAST_ESC_DOWN_MS.store(ts_ms, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+unsafe extern "system" fn ll_keyboard_proc(
+    code: i32,
+    wparam: windows::Win32::Foundation::WPARAM,
+    lparam: windows::Win32::Foundation::LPARAM,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, KBDLLHOOKSTRUCT};
+    if code >= 0 && lparam.0 != 0 {
+        let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+        record_esc_key_event(wparam.0 as u32, info.vkCode, info.dwExtraInfo, now_ms());
+    }
+    CallNextHookEx(None, code, wparam, lparam)
+}
+
+fn spawn_emergency_stop_hook() {
+    let _ = START_INSTANT.set(Instant::now());
+    std::thread::spawn(|| unsafe {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DispatchMessageW, GetMessageW, SetWindowsHookExW, TranslateMessage,
+            UnhookWindowsHookEx, MSG, WH_KEYBOARD_LL,
+        };
+        let Ok(hook) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_keyboard_proc), None, 0) else {
+            return;
+        };
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, HWND::default(), 0, 0).0 > 0 {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        let _ = UnhookWindowsHookEx(hook);
+    });
+}
 
 fn get_str<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(|x| x.as_str())
@@ -36,6 +102,35 @@ fn clamp_activation_timeout(req: &Value) -> u64 {
 
 fn dispatch(engine: &mut Option<UiaEngine>, req: &Value) -> Value {
     let action = get_str(req, "action").unwrap_or("");
+    let clears_emergency = matches!(action, "stop" | "get_window_state" | "screenshot");
+    let read_only_allowed = matches!(
+        action,
+        "list_apps"
+            | "list_windows"
+            | "get_window"
+            | "list_displays"
+            | "cursor_position"
+            | "clear_snapshot"
+            | "owns_snapshot"
+    );
+    if EMERGENCY_STOP.load(Ordering::Acquire) && !clears_emergency && !read_only_allowed {
+        let mut reply = json!({
+            "ok": false,
+            "action": action,
+            "error_code": "emergency_stop",
+            "outcome": "not_executed",
+            "message": "emergency_stop: user pressed Escape twice to halt Win-Pilot"
+        });
+        if let Some(id) = req.get("id") {
+            reply["id"] = id.clone();
+        }
+        return reply;
+    }
+    if clears_emergency {
+        EMERGENCY_STOP.store(false, Ordering::Release);
+        LAST_ESC_DOWN_MS.store(0, Ordering::Relaxed);
+        ESC_HELD.store(false, Ordering::Relaxed);
+    }
     let mut reply = match action {
         "list_apps" => {
             let wins = win32::enum_windows();
@@ -537,6 +632,7 @@ fn main() {
         if let Some(ppid) = parent_pid {
             spawn_parent_watchdog(ppid);
         }
+        spawn_emergency_stop_hook();
         let stdin = io::stdin();
         let stdout = io::stdout();
         let mut out = io::BufWriter::new(stdout.lock());
@@ -588,4 +684,38 @@ fn main() {
     }
     let reply = dispatch(&mut engine, &req);
     println!("{}", serde_json::to_string(&reply).unwrap_or_default());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn double_esc_emergency_stop_state_machine() {
+        EMERGENCY_STOP.store(false, Ordering::SeqCst);
+        ESC_HELD.store(false, Ordering::SeqCst);
+        LAST_ESC_DOWN_MS.store(0, Ordering::SeqCst);
+
+        // Self-tagged Esc must be ignored
+        record_esc_key_event(0x0100, 0x1B, input::WIN_PILOT_SELF_TAG, 100);
+        record_esc_key_event(0x0101, 0x1B, input::WIN_PILOT_SELF_TAG, 150);
+        record_esc_key_event(0x0100, 0x1B, input::WIN_PILOT_SELF_TAG, 200);
+        assert!(!EMERGENCY_STOP.load(Ordering::SeqCst));
+
+        // Single Esc + held key-repeat without key-up must not trigger
+        record_esc_key_event(0x0100, 0x1B, 0, 1000);
+        record_esc_key_event(0x0100, 0x1B, 0, 1100);
+        record_esc_key_event(0x0101, 0x1B, 0, 1150);
+        assert!(!EMERGENCY_STOP.load(Ordering::SeqCst));
+
+        // Second distinct Esc within 450ms must trigger emergency_stop
+        record_esc_key_event(0x0100, 0x1B, 0, 1250);
+        record_esc_key_event(0x0101, 0x1B, 0, 1280);
+        assert!(EMERGENCY_STOP.load(Ordering::SeqCst));
+
+        // Reset
+        EMERGENCY_STOP.store(false, Ordering::SeqCst);
+        ESC_HELD.store(false, Ordering::SeqCst);
+        LAST_ESC_DOWN_MS.store(0, Ordering::SeqCst);
+    }
 }
