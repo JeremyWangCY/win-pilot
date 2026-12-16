@@ -260,6 +260,11 @@ function Assert-ForegroundTarget {
       $TimeoutMs = 1000
     }
   }
+  $rawBudget = Get-PayloadValue 'request_budget_ms'
+  if ($null -ne $rawBudget -and [int]$rawBudget -gt 650) {
+    $budgetCap = [int]$rawBudget - 500
+    if ($TimeoutMs -gt $budgetCap) { $TimeoutMs = $budgetCap }
+  }
   $TimeoutMs = [Math]::Max(150, [Math]::Min(10000, $TimeoutMs))
   $sw = [System.Diagnostics.Stopwatch]::StartNew()
   $attempts = 0

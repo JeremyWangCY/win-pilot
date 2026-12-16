@@ -24,6 +24,16 @@ fn get_bool(v: &Value, key: &str, default: bool) -> bool {
     v.get(key).and_then(|x| x.as_bool()).unwrap_or(default)
 }
 
+fn clamp_activation_timeout(req: &Value) -> u64 {
+    let raw = get_i64(req, "activation_timeout_ms").unwrap_or(1000).max(150) as u64;
+    if let Some(budget) = get_i64(req, "request_budget_ms").filter(|&b| b > 0) {
+        let cap = (budget as u64).saturating_sub(250).max(150);
+        raw.min(cap)
+    } else {
+        raw
+    }
+}
+
 fn dispatch(engine: &mut Option<UiaEngine>, req: &Value) -> Value {
     let action = get_str(req, "action").unwrap_or("");
     let mut reply = match action {
@@ -189,7 +199,7 @@ fn dispatch(engine: &mut Option<UiaEngine>, req: &Value) -> Value {
             let key = get_str(req, "key").unwrap_or("");
             let mods = get_str(req, "modifiers").unwrap_or("");
             let dispatch_mode = get_str(req, "dispatch").unwrap_or("background");
-            let timeout = get_i64(req, "activation_timeout_ms").unwrap_or(1000).max(150) as u64;
+            let timeout = clamp_activation_timeout(req);
             let win_res = if get_str(req, "app").is_some() || get_i64(req, "hwnd").is_some() {
                 let idx = get_i64(req, "window_index").unwrap_or(0).max(0) as usize;
                 match win32::resolve_target_window(get_str(req, "app"), get_i64(req, "hwnd"), idx) {
@@ -207,7 +217,7 @@ fn dispatch(engine: &mut Option<UiaEngine>, req: &Value) -> Value {
         "type_text" => {
             let text = get_str(req, "text").unwrap_or("");
             let dispatch_mode = get_str(req, "dispatch").unwrap_or("background");
-            let timeout = get_i64(req, "activation_timeout_ms").unwrap_or(1000).max(150) as u64;
+            let timeout = clamp_activation_timeout(req);
             let win_res = if get_str(req, "app").is_some() || get_i64(req, "hwnd").is_some() {
                 let idx = get_i64(req, "window_index").unwrap_or(0).max(0) as usize;
                 match win32::resolve_target_window(get_str(req, "app"), get_i64(req, "hwnd"), idx) {
@@ -226,7 +236,7 @@ fn dispatch(engine: &mut Option<UiaEngine>, req: &Value) -> Value {
             let dir = get_str(req, "direction").unwrap_or("down");
             let amount = get_i64(req, "amount").unwrap_or(3).max(1) as i32;
             let dispatch_mode = get_str(req, "dispatch").unwrap_or("background");
-            let timeout = get_i64(req, "activation_timeout_ms").unwrap_or(1000).max(150) as u64;
+            let timeout = clamp_activation_timeout(req);
             let raw_x = get_i64(req, "x").unwrap_or(0) as i32;
             let raw_y = get_i64(req, "y").unwrap_or(0) as i32;
             let win_res = if get_str(req, "app").is_some() || get_i64(req, "hwnd").is_some() {
@@ -252,7 +262,7 @@ fn dispatch(engine: &mut Option<UiaEngine>, req: &Value) -> Value {
             let app = get_str(req, "app");
             let hwnd = get_i64(req, "hwnd");
             let idx = get_i64(req, "window_index").unwrap_or(0).max(0) as usize;
-            let timeout = get_i64(req, "activation_timeout_ms").unwrap_or(1000).max(150) as u64;
+            let timeout = clamp_activation_timeout(req);
             match win32::resolve_target_window(app, hwnd, idx) {
                 Ok(w) => win32::activate_window(&w, timeout),
                 Err(msg) => {
@@ -286,11 +296,15 @@ fn dispatch(engine: &mut Option<UiaEngine>, req: &Value) -> Value {
             }
         }
         "wait" => {
-            let dur = req
+            let mut dur = req
                 .get("duration_s")
                 .and_then(|v| v.as_f64())
                 .unwrap_or(1.0)
                 .clamp(0.0, 30.0);
+            if let Some(budget) = get_i64(req, "request_budget_ms").filter(|&b| b > 0) {
+                let max_s = (budget as u64).saturating_sub(250) as f64 / 1000.0;
+                dur = dur.min(max_s.max(0.0));
+            }
             if dur > 0.0 {
                 std::thread::sleep(Duration::from_secs_f64(dur));
             }
@@ -350,7 +364,7 @@ fn dispatch(engine: &mut Option<UiaEngine>, req: &Value) -> Value {
             let button = get_str(req, "button").unwrap_or("left");
             let click_count = get_i64(req, "click_count").unwrap_or(1).clamp(1, 3) as u32;
             let dispatch_mode = get_str(req, "dispatch").unwrap_or("background");
-            let timeout = get_i64(req, "activation_timeout_ms").unwrap_or(1000).max(150) as u64;
+            let timeout = clamp_activation_timeout(req);
             match win32::resolve_target_window(app, hwnd, idx) {
                 Ok(w) => {
                     if engine.is_none() {
