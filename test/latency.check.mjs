@@ -47,7 +47,7 @@ const timeoutBlock = indexSrc.slice(indexSrc.indexOf("finish(resolve, unknownOut
 assert.ok(timeoutBlock.includes('noteDaemonFailure()'), 'timeouts must feed the failure-count circuit-breaker path')
 assert.ok(!timeoutBlock.includes('runAction'), 'timeout path must not invoke the one-shot fallback')
 // judge fix 4: id/action spread LAST so args.id cannot clobber correlation
-assert.ok(indexSrc.includes('{ ...(args || {}), cancellation_path:cancellationPath, id, action }'), 'request payload must spread id/action LAST')
+assert.ok(indexSrc.includes('{ ...(args || {}), request_budget_ms: budgetMs, cancellation_path:cancellationPath, id, action }'), 'request payload must spread id/action LAST')
 // judge fix 5: dying child's trailing stdout must not pollute the respawned buffer
 assert.ok(/if \(daemon\.child !== child\) return\s*(?:\/\/[^\n]*\s*)*const end = chunk\.lastIndexOf\('\\n'\)/.test(indexSrc), 'daemon stdout feed must ignore data from a non-current child')
 // judge fix 1b: idle lifecycle moved to node — 300s kill timer re-armed per success

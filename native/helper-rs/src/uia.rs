@@ -432,6 +432,7 @@ impl UiaEngine {
         let mut current_diff_items: HashMap<String, ElemDiffEntry> = HashMap::new();
         let mut current_order: Vec<String> = Vec::new();
         let mut current_json_by_key: HashMap<String, Value> = HashMap::new();
+        let mut selected_elements: Vec<String> = Vec::new();
         let mut wrappers_skipped = 0usize;
         let mut has_unreadable_elements = false;
         let mut truncated = false;
@@ -671,6 +672,7 @@ impl UiaEngine {
                 }
                 if selected {
                     elem_obj.insert("selected".to_string(), json!(true));
+                    selected_elements.push(format!("[{index}] {role}: {name}"));
                 }
                 if !avail.is_empty() {
                     elem_obj.insert("available_actions".to_string(), json!(avail));
@@ -784,6 +786,7 @@ impl UiaEngine {
                             full_tree.clone(),
                             json!({
                                 "format": "full",
+                                "reset": true,
                                 "revision": revision,
                                 "base_revision": Value::Null,
                                 "unchanged_count": 0,
@@ -856,6 +859,7 @@ impl UiaEngine {
                                 "No accessibility changes.".to_string(),
                                 json!({
                                     "format": "no_change",
+                                    "reset": false,
                                     "revision": revision,
                                     "base_revision": base_rev,
                                     "added": [],
@@ -875,6 +879,7 @@ impl UiaEngine {
                                     full_tree.clone(),
                                     json!({
                                         "format": "full",
+                                        "reset": false,
                                         "revision": revision,
                                         "base_revision": base_rev,
                                         "fallback_reason": "diff_too_large",
@@ -890,6 +895,7 @@ impl UiaEngine {
                                     delta_tree,
                                     json!({
                                         "format": "delta",
+                                        "reset": false,
                                         "revision": revision,
                                         "base_revision": base_rev,
                                         "added": added,
@@ -944,6 +950,10 @@ impl UiaEngine {
                     "revision": a11y_revision,
                     "delta": a11y_delta,
                     "tree": a11y_tree,
+                    "document_text": "",
+                    "focused_element": "",
+                    "selected_text": "",
+                    "selected_elements": selected_elements,
                     "wrappers_skipped": wrappers_skipped,
                 })
             } else {

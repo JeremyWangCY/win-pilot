@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="./docs/readme/hero-zh.svg" width="100%" alt="Win-Pilot v0.7.0 — 面向 AI Agent 的后台优先 Windows 电脑操控运行时，支持零抢焦 UIA、遮挡免疫 WGC 截屏与可控独立任务桌面">
+  <img src="./docs/readme/hero-zh.svg" width="100%" alt="Win-Pilot v0.7.1 — 面向 AI Agent 的后台优先 Windows 电脑操控运行时，支持零抢焦 UIA、遮挡免疫 WGC 截屏与可控独立任务桌面">
 </p>
 
 <p align="center">
   <a href="./README.md">English</a> · <strong>中文</strong>
   &nbsp;&nbsp;|&nbsp;&nbsp;
-  <img src="https://img.shields.io/badge/version-0.7.0-3B6EF6" alt="版本 0.7.0">
+  <img src="https://img.shields.io/badge/version-0.7.1-3B6EF6" alt="版本 0.7.1">
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-1C1B18" alt="支持 Windows 10/11 x64">
   <img src="https://img.shields.io/badge/node-%3E%3D22.12-15803D" alt="Node.js 22.12 或更高版本">
   <img src="https://img.shields.io/badge/license-MIT-6B675E" alt="MIT 许可证">
@@ -48,7 +48,7 @@ win-pilot install --agent claude   # 可选：codex | qoder | pi | dsh | mcp | c
 ```powershell
 npm install -g win-pilot@latest
 win-pilot install --agent codex   # 可选：claude | qoder | pi | dsh | mcp | cli
-win-pilot doctor --probe          # 预期版本 0.7.0、平台 win32、全部必要检查 ok
+win-pilot doctor --probe          # 预期版本 0.7.1、平台 win32、全部必要检查 ok
 ```
 
 ```json
@@ -146,8 +146,9 @@ win-pilot config reset                        # 恢复全部默认
 </details>
 
 <details>
-<summary><strong>历史版本演进（v0.3.0 – v0.7.0）</strong></summary>
+<summary><strong>历史版本演进（v0.3.0 – v0.7.1）</strong></summary>
 
+- **v0.7.1**：修复独立任务桌面首次使用 `open -> login` 回退复用了已取消 startup 的 host 导致 `task_desktop_closed` 的问题（#10，回退前先确认释放旧 host 并保留孤儿会话保护，同时对首次无凭据 RDP 2055 区分返回 `task_desktop_login_required`）；Rust 原生辅助进程补齐语义 UIA 增量 diff（稳定稀疏索引、`full`/`delta`/`no_change` 与超限自动回退）并扩大 `get_window_state(screenshot:false)` 及高频键鼠快路径覆盖；分离 `has_unreadable_elements` 与 `truncated` 标记；新增双击 `Esc` 硬件急停与跨引擎会话锁存、`--parent-pid` 防僵尸守护与 `request_budget_ms` 超时预算透传。
 - **v0.7.0**：工具名从 `computer` 正式更名为 `win_pilot`；引入 Rust 原生辅助进程（`win-pilot-helper.exe`），将窗口/显示器枚举、光标、剪贴板与输入快路径压至毫秒级；`#32770` 保存/打开框深度 10 遍历与 Shell 树/列表剪枝直达文件名 `Edit`（支持 `set_value`）；WGC `ResetDevice()` 异常自愈；Rust `WIN_PILOT_SELF_TAG` 对齐与独立桌面防 `observation_required` 门闩卡死；`batch` 顶层错误透出；远控 3 秒防抖；悬浮窗与顶部药丸统一暖白配色、原生 Win32 跟手拖动、独立桌面无顶部药丸（动作内嵌悬浮窗标题栏）及 38px 折叠防 RDP 最小化断连；补齐 `*`/`+`/`-`/`/` 键名别名与 600+ 属性回归测试。
 - **v0.6.11**：观测节点直接标注 `available_actions`、Chromium/Electron 匿名空壳容器折叠（`wrappers_skipped`）、`skeleton` + `root_element_id` 子树下钻、统一 `npm run verify` 门禁与双语 README 重制。
 - **v0.6.10**：独立任务桌面约 1 秒远控自动让出（`SessionWatchdog`）、5 分钟空闲自动回收、`SessionProbe` 空协议防护与干净重置 `idle`。

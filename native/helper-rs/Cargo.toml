@@ -1,6 +1,6 @@
 [package]
 name = "win-pilot-helper"
-version = "0.7.0"
+version = "0.7.1"
 edition = "2021"
 description = "High-performance native Windows helper daemon for Win-Pilot (Win32 + COM IUIAutomation batch cache)"
 

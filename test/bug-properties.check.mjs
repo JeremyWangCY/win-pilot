@@ -304,7 +304,7 @@ Write-Output 'P5_OK'
     } else if (group === 'state') {
       const shot = rand() < 0.5
       const text = rand() < 0.5
-      assert.equal(canNativeHelperHandle('get_window_state', { screenshot: shot, include_text: text }), !shot, `P6: get_window_state screenshot=${shot} text=${text}`)
+      assert.equal(canNativeHelperHandle('get_window_state', { screenshot: shot, include_text: text }), !shot && !text, `P6: get_window_state screenshot=${shot} text=${text}`)
     } else if (group === 'ps') {
       const act = pick(psOnly)
       assert.equal(canNativeHelperHandle(act, { snapshot_id: 'rs-1' }), false, `P6: ${act} must stay on PS`)

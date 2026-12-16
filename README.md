@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="./docs/readme/hero-en.svg" width="100%" alt="Win-Pilot v0.7.0 — Background-first Windows computer-use runtime for AI agents with zero-foreground UIA, occlusion-immune WGC capture, and an optional Task Desktop">
+  <img src="./docs/readme/hero-en.svg" width="100%" alt="Win-Pilot v0.7.1 — Background-first Windows computer-use runtime for AI agents with zero-foreground UIA, occlusion-immune WGC capture, and an optional Task Desktop">
 </p>
 
 <p align="center">
   <strong>English</strong> · <a href="./README.zh.md">中文</a>
   &nbsp;&nbsp;|&nbsp;&nbsp;
-  <img src="https://img.shields.io/badge/version-0.7.0-3B6EF6" alt="Version 0.7.0">
+  <img src="https://img.shields.io/badge/version-0.7.1-3B6EF6" alt="Version 0.7.1">
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-1C1B18" alt="Platform Windows 10/11 x64">
   <img src="https://img.shields.io/badge/node-%3E%3D22.12-15803D" alt="Node.js 22.12 or newer">
   <img src="https://img.shields.io/badge/license-MIT-6B675E" alt="MIT License">
@@ -49,7 +49,7 @@ Ask your Windows agent to install and verify via [`AGENT_INSTALL.md`](https://ra
 ```powershell
 npm install -g win-pilot@latest
 win-pilot install --agent codex   # or: claude | qoder | pi | dsh | mcp | cli
-win-pilot doctor --probe          # expects version 0.7.0, win32, all required checks ok
+win-pilot doctor --probe          # expects version 0.7.1, win32, all required checks ok
 ```
 
 ```json
@@ -147,8 +147,9 @@ Preferences: `overlay` (`true`), `statusPill` (`true`), `browserHeadlessDefault`
 </details>
 
 <details>
-<summary><strong>Release History (v0.3.0 – v0.7.0)</strong></summary>
+<summary><strong>Release History (v0.3.0 – v0.7.1)</strong></summary>
 
+- **v0.7.1**: Fixed Task Desktop first-time `open -> login` fallback (#10) by cleanly closing and replacing a startup-cancelled host before spawning interactive sign-in (with orphan-session protection and explicit `task_desktop_login_required` error for RDP reason 2055 without saved credentials); Rust native helper semantic UIA diffing (`full`/`delta`/`no_change` + stable sparse indexes + `diff_too_large` auto-fallback) and expanded fast-path routing for `get_window_state(screenshot:false)` and `press_key`/`type_text`/`scroll`; `has_unreadable_elements` / `truncated` UIA separation; double-tap `Escape` hardware `emergency_stop` with cross-engine session latch; `--parent-pid` watchdog on Rust helper and WGC server; `request_budget_ms` timeout propagation.
 - **v0.7.0**: Renamed MCP/host tool from `computer` to `win_pilot`; Rust native helper (`win-pilot-helper.exe`) for sub-millisecond window, display, cursor, clipboard, and input fast paths; `#32770` Save/Open common dialog depth-10 traversal with Shell Tree/List pruning exposing File Name `Edit` (`set_value`); WGC `ResetDevice()` self-healing; Rust `WIN_PILOT_SELF_TAG` parity & Task Desktop `ignore_user_input` anti-wedge; `batch` top-level error reporting; 3s `remote_yield` watchdog debounce; unified warm-studio UI with native Win32 caption drag, inline floating-window action status, 38px header collapse (preventing RDP minimize input detach), and main-desktop-only compact status pill; arithmetic key aliases (`*`/`+`/`-`/`/`); 600+ property-based regression tests.
 - **v0.6.11**: `available_actions` on every observed element, Chromium/Electron anonymous wrapper skipping (`wrappers_skipped`), `skeleton` + `root_element_id` subtree drill-down, unified `npm run verify` CI gate, redesigned bilingual README.
 - **v0.6.10**: ~1s Task Desktop remote auto-yield (`SessionWatchdog`), 5m idle auto-reclaim, `SessionProbe` null-protocol guard, clean `idle` reset.
