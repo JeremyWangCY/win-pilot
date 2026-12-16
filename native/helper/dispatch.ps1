@@ -824,7 +824,9 @@ function Invoke-ActionRequest {
       # `disable_diffing` (an accepted alias) returns a complete tree
       # instead of a delta against the previous observation.
       $disableDiffing = Get-PayloadValue 'disable_diffing'
-      if ($null -eq $disableDiffing) { $disableDiffing = $false }
+      $showDiff = Get-PayloadValue 'show_diff'
+      if ($null -eq $disableDiffing) { $disableDiffing = ($showDiff -eq $false) }
+      elseif ($showDiff -eq $false) { $disableDiffing = $true }
       $treeShown = Get-PayloadValue 'tree_shown_to_model'
       if ($null -eq $treeShown) { $treeShown = $true }
       $skeleton = [bool](Get-PayloadValue 'skeleton')

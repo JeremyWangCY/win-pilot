@@ -308,6 +308,9 @@ fn dispatch(engine: &mut Option<UiaEngine>, req: &Value) -> Value {
             let include_text = get_bool(req, "include_text", true);
             let skeleton = get_bool(req, "skeleton", false);
             let root_eid = get_str(req, "root_element_id");
+            let disable_diffing = get_bool(req, "disable_diffing", false)
+                || req.get("show_diff").and_then(|v| v.as_bool()) == Some(false);
+            let tree_shown_to_model = get_bool(req, "tree_shown_to_model", true);
             match win32::resolve_target_window(app, hwnd, idx) {
                 Ok(w) => {
                     if engine.is_none() {
@@ -318,10 +321,15 @@ fn dispatch(engine: &mut Option<UiaEngine>, req: &Value) -> Value {
                             }
                         }
                     }
-                    engine
-                        .as_mut()
-                        .unwrap()
-                        .get_window_state(&w, csid, include_text, skeleton, root_eid)
+                    engine.as_mut().unwrap().get_window_state(
+                        &w,
+                        csid,
+                        include_text,
+                        skeleton,
+                        root_eid,
+                        disable_diffing,
+                        tree_shown_to_model,
+                    )
                 }
                 Err(msg) => {
                     let code = msg.split(':').next().unwrap_or("window_not_found");
@@ -453,7 +461,7 @@ fn dispatch(engine: &mut Option<UiaEngine>, req: &Value) -> Value {
         }
         "stop" => {
             if let Some(e) = engine.as_mut() {
-                e.clear_snapshot();
+                e.clear_all_history();
             }
             json!({ "ok": true, "message": "Native helper stopped cleanly" })
         }

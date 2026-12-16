@@ -342,6 +342,14 @@ function Do-AppState {
     $accessibilityBaseRevision = $accessibilityDelta.base_revision
     $accessibilityFormat = $accessibilityDelta.format
     $accessibilityTree = Format-AccessibilityTree -Tree $tree -Delta $accessibilityDelta -IncludeElementId:$Skeleton
+    if ($accessibilityFormat -eq 'delta' -and $tree.Count -gt 0) {
+      $fullFormatted = Format-AccessibilityTree -Tree $tree -Delta @{ format = 'full' } -IncludeElementId:$Skeleton
+      if ($fullFormatted.Length -gt 0 -and $accessibilityTree.Length -ge $fullFormatted.Length) {
+        $accessibilityFormat = 'full'
+        $accessibilityTree = $fullFormatted
+        $accessibilityDelta = [ordered]@{ format = 'full'; revision = $accessibilityRevision; base_revision = $accessibilityBaseRevision; fallback_reason = 'diff_too_large'; unchanged_count = $accessibilityDelta.unchanged_count }
+      }
+    }
     if ($DisableDiffing) { $accessibilityDelta = $null }
     $docText = if ($Skeleton) {
       ''

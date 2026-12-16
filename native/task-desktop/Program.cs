@@ -1126,8 +1126,10 @@ static class Worker
         if(!useNativeHelper)EnsurePsHelper();
         static bool CanNativeHandle(JsonObject req){
             string act=req["action"]?.ToString()??"";
-            if(act is "list_apps" or "list_windows" or "get_window" or "list_displays" or "cursor_position" or "read_clipboard" or "activate_window" or "minimize_window" or "close_window" or "wait")return true;
+            if(act is "list_apps" or "list_windows" or "get_window" or "list_displays" or "cursor_position" or "read_clipboard" or "activate_window" or "minimize_window" or "close_window")return true;
+            if(act=="wait"&&req["wait_for"]==null)return true;
             if(act=="get_window_state"&&req["screenshot"] is JsonValue sv&&sv.TryGetValue<bool>(out bool sb)&&!sb)return true;
+            if(act is "press_key" or "type_text" or "scroll"&&req["screenshot_id"]==null)return true;
             if(act is "perform_secondary_action" or "set_value" or "click"){
                 string sid=req["snapshot_id"]?.ToString()??"";
                 string eid=(req["element_id"]?.ToString()??"").Trim();

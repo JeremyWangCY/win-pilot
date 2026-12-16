@@ -37,6 +37,33 @@ struct ElementIdentity {
     rect: (i32, i32, i32, i32),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ElemDiffEntry {
+    index: i32,
+    role: String,
+    name: String,
+    value: String,
+    automation_id: String,
+    enabled: bool,
+    offscreen: bool,
+    invokable: bool,
+    selected: bool,
+    available_actions: String,
+    native_window_handle: isize,
+    rect: (i32, i32, i32, i32),
+    line: String,
+}
+
+struct WindowIndexState {
+    next_index: i32,
+    id_to_index: HashMap<String, i32>,
+}
+
+struct AccessibilityBaseline {
+    revision: u64,
+    items: HashMap<String, ElemDiffEntry>,
+}
+
 struct CachedSnapshot {
     id: String,
     control_session_id: String,
@@ -53,6 +80,9 @@ pub struct UiaEngine {
     uia: IUIAutomation,
     cache_req: IUIAutomationCacheRequest,
     snapshot: Option<CachedSnapshot>,
+    accessibility_revision: u64,
+    index_history: HashMap<String, WindowIndexState>,
+    diff_history: HashMap<String, AccessibilityBaseline>,
 }
 
 impl UiaEngine {
@@ -95,6 +125,9 @@ impl UiaEngine {
                 uia,
                 cache_req,
                 snapshot: None,
+                accessibility_revision: 0,
+                index_history: HashMap::new(),
+                diff_history: HashMap::new(),
             })
         }
     }
@@ -108,6 +141,34 @@ impl UiaEngine {
 
     pub fn clear_snapshot(&mut self) {
         self.snapshot = None;
+    }
+
+    pub fn clear_all_history(&mut self) {
+        self.snapshot = None;
+        self.diff_history.clear();
+        self.index_history.clear();
+    }
+
+    fn stable_index_for(&mut self, window_key: &str, element_key: &str) -> i32 {
+        if self.index_history.len() > 32 && !self.index_history.contains_key(window_key) {
+            if let Some(oldest) = self.index_history.keys().next().cloned() {
+                self.index_history.remove(&oldest);
+            }
+        }
+        let state = self
+            .index_history
+            .entry(window_key.to_string())
+            .or_insert_with(|| WindowIndexState {
+                next_index: 1,
+                id_to_index: HashMap::new(),
+            });
+        if let Some(&existing) = state.id_to_index.get(element_key) {
+            return existing;
+        }
+        let idx = state.next_index;
+        state.next_index += 1;
+        state.id_to_index.insert(element_key.to_string(), idx);
+        idx
     }
 
     fn get_cached_bool(el: &IUIAutomationElement, prop_id: windows::Win32::UI::Accessibility::UIA_PROPERTY_ID) -> bool {
@@ -334,6 +395,8 @@ impl UiaEngine {
         include_text: bool,
         skeleton: bool,
         root_element_id: Option<&str>,
+        disable_diffing: bool,
+        tree_shown_to_model: bool,
     ) -> Value {
         let root_el = if let Some(rid) = root_element_id.map(str::trim).filter(|s| !s.is_empty()) {
             match self.find_element_by_stable_id(win.hwnd, rid) {
@@ -366,9 +429,21 @@ impl UiaEngine {
         let mut by_index = HashMap::new();
         let mut identities = HashMap::new();
         let mut by_id = HashMap::new();
+        let mut current_diff_items: HashMap<String, ElemDiffEntry> = HashMap::new();
+        let mut current_order: Vec<String> = Vec::new();
+        let mut current_json_by_key: HashMap<String, Value> = HashMap::new();
         let mut wrappers_skipped = 0usize;
         let mut has_unreadable_elements = false;
         let mut truncated = false;
+        let index_window_key = format!("{}:{}:{}", control_session_id, win.hwnd, win.pid);
+        let diff_key = format!(
+            "{}:{}:{}:skel={}:root={}",
+            control_session_id,
+            win.hwnd,
+            win.pid,
+            skeleton,
+            root_element_id.unwrap_or("")
+        );
 
         if include_text {
             let candidates: Vec<IUIAutomationElement> = unsafe {
@@ -440,12 +515,13 @@ impl UiaEngine {
                 }
             };
 
-            let mut next_index = 1i32;
+            let mut fallback_seq = 0usize;
             for el in candidates {
                 if elements_json.len() >= MAX_ELEMENTS {
                     truncated = true;
                     break;
                 }
+                fallback_seq += 1;
                 let ctrl_type_res = unsafe { el.CachedControlType() };
                 let name_res = unsafe { el.CachedName() };
                 let rect_res = unsafe { el.CachedBoundingRectangle() };
@@ -538,8 +614,12 @@ impl UiaEngine {
 
                 let rid = Self::get_runtime_id(&el);
                 let stable_id = Self::stable_id_for(pid, &rid);
-                let index = next_index;
-                next_index += 1;
+                let elem_key = if !stable_id.is_empty() {
+                    stable_id.clone()
+                } else {
+                    format!("anon:{role}:{auto_id}:{name}:{fallback_seq}")
+                };
+                let index = self.stable_index_for(&index_window_key, &elem_key);
 
                 by_index.insert(index, el.clone());
                 identities.insert(
@@ -564,7 +644,7 @@ impl UiaEngine {
                 if skeleton && !stable_id.is_empty() {
                     line.push_str(&format!(" [id={stable_id}]"));
                 }
-                tree_lines.push(line);
+                tree_lines.push(line.clone());
 
                 let mut elem_obj = serde_json::Map::new();
                 elem_obj.insert("index".to_string(), json!(index));
@@ -616,7 +696,30 @@ impl UiaEngine {
                         "height": h
                     }),
                 );
-                elements_json.push(Value::Object(elem_obj));
+                let elem_val = Value::Object(elem_obj);
+                if !current_diff_items.contains_key(&elem_key) {
+                    current_order.push(elem_key.clone());
+                    current_diff_items.insert(
+                        elem_key.clone(),
+                        ElemDiffEntry {
+                            index,
+                            role: role.to_string(),
+                            name,
+                            value,
+                            automation_id: auto_id,
+                            enabled,
+                            offscreen,
+                            invokable: invoke,
+                            selected,
+                            available_actions: avail.join(","),
+                            native_window_handle: native_hwnd,
+                            rect: (rect.left - win.rect.x, rect.top - win.rect.y, w, h),
+                            line,
+                        },
+                    );
+                    current_json_by_key.insert(elem_key, elem_val.clone());
+                }
+                elements_json.push(elem_val);
             }
         }
 
@@ -648,6 +751,173 @@ impl UiaEngine {
             "unavailable"
         };
 
+        let full_tree = tree_lines.join("\n");
+        let (a11y_format, a11y_revision, a11y_base_revision, a11y_tree, a11y_delta, diff_fallback_note) =
+            if !include_text {
+                ("not_requested", Value::Null, Value::Null, String::new(), Value::Null, None)
+            } else {
+                self.accessibility_revision += 1;
+                let revision = self.accessibility_revision;
+                if !tree_shown_to_model {
+                    let prev_rev = self
+                        .diff_history
+                        .get(&diff_key)
+                        .map(|b| json!(b.revision))
+                        .unwrap_or(Value::Null);
+                    (
+                        "hidden",
+                        json!(revision),
+                        prev_rev.clone(),
+                        String::new(),
+                        json!({ "format": "hidden", "revision": revision, "base_revision": prev_rev }),
+                        None,
+                    )
+                } else {
+                    let prev = self.diff_history.get(&diff_key);
+                    let force_full =
+                        prev.is_none() || disable_diffing || has_unreadable_elements || truncated;
+                    let result = if force_full {
+                        (
+                            "full",
+                            json!(revision),
+                            Value::Null,
+                            full_tree.clone(),
+                            json!({
+                                "format": "full",
+                                "revision": revision,
+                                "base_revision": Value::Null,
+                                "unchanged_count": 0,
+                            }),
+                            None,
+                        )
+                    } else {
+                        let base = prev.unwrap();
+                        let base_rev = base.revision;
+                        let mut added: Vec<Value> = Vec::new();
+                        let mut removed: Vec<Value> = Vec::new();
+                        let mut changed: Vec<Value> = Vec::new();
+                        let mut unchanged_count = 0usize;
+                        let mut delta_lines: Vec<String> = Vec::new();
+
+                        for (k, before) in &base.items {
+                            if !current_diff_items.contains_key(k) {
+                                delta_lines.push(format!("- {}", before.line));
+                                removed.push(json!({
+                                    "element_id": k,
+                                    "index": before.index,
+                                    "role": before.role,
+                                    "name": before.name,
+                                }));
+                            }
+                        }
+                        for k in &current_order {
+                            let now = &current_diff_items[k];
+                            match base.items.get(k) {
+                                None => {
+                                    delta_lines.push(format!("+ {}", now.line));
+                                    if let Some(v) = current_json_by_key.get(k) {
+                                        added.push(v.clone());
+                                    }
+                                }
+                                Some(before) => {
+                                    if now == before {
+                                        unchanged_count += 1;
+                                    } else {
+                                        let mut fields = Vec::new();
+                                        if now.index != before.index { fields.push("index"); }
+                                        if now.role != before.role { fields.push("role"); }
+                                        if now.name != before.name { fields.push("name"); }
+                                        if now.value != before.value { fields.push("value"); }
+                                        if now.automation_id != before.automation_id { fields.push("automation_id"); }
+                                        if now.enabled != before.enabled { fields.push("enabled"); }
+                                        if now.offscreen != before.offscreen { fields.push("offscreen"); }
+                                        if now.invokable != before.invokable { fields.push("invokable"); }
+                                        if now.selected != before.selected { fields.push("selected"); }
+                                        if now.available_actions != before.available_actions { fields.push("available_actions"); }
+                                        if now.native_window_handle != before.native_window_handle { fields.push("native_window_handle"); }
+                                        if now.rect != before.rect { fields.push("rect"); }
+                                        delta_lines.push(format!("~ {}", now.line));
+                                        changed.push(json!({
+                                            "element_id": k,
+                                            "index": now.index,
+                                            "fields": fields,
+                                            "element": current_json_by_key.get(k).cloned().unwrap_or(Value::Null),
+                                        }));
+                                    }
+                                }
+                            }
+                        }
+
+                        if added.is_empty() && removed.is_empty() && changed.is_empty() {
+                            (
+                                "no_change",
+                                json!(revision),
+                                json!(base_rev),
+                                "No accessibility changes.".to_string(),
+                                json!({
+                                    "format": "no_change",
+                                    "revision": revision,
+                                    "base_revision": base_rev,
+                                    "added": [],
+                                    "removed": [],
+                                    "changed": [],
+                                    "unchanged_count": unchanged_count,
+                                }),
+                                None,
+                            )
+                        } else {
+                            let delta_tree = delta_lines.join("\n");
+                            if !full_tree.is_empty() && delta_tree.len() >= full_tree.len() {
+                                (
+                                    "full",
+                                    json!(revision),
+                                    json!(base_rev),
+                                    full_tree.clone(),
+                                    json!({
+                                        "format": "full",
+                                        "revision": revision,
+                                        "base_revision": base_rev,
+                                        "fallback_reason": "diff_too_large",
+                                        "unchanged_count": unchanged_count,
+                                    }),
+                                    Some("Diff too large; showing full accessibility tree."),
+                                )
+                            } else {
+                                (
+                                    "delta",
+                                    json!(revision),
+                                    json!(base_rev),
+                                    delta_tree,
+                                    json!({
+                                        "format": "delta",
+                                        "revision": revision,
+                                        "base_revision": base_rev,
+                                        "added": added,
+                                        "removed": removed,
+                                        "changed": changed,
+                                        "unchanged_count": unchanged_count,
+                                    }),
+                                    None,
+                                )
+                            }
+                        }
+                    };
+                    if self.diff_history.len() > 32 && !self.diff_history.contains_key(&diff_key) {
+                        if let Some(oldest) = self.diff_history.keys().next().cloned() {
+                            self.diff_history.remove(&oldest);
+                        }
+                    }
+                    self.diff_history.insert(
+                        diff_key,
+                        AccessibilityBaseline {
+                            revision,
+                            items: current_diff_items,
+                        },
+                    );
+                    result
+                }
+            };
+
         let mut out = json!({
             "ok": true,
             "action": "get_window_state",
@@ -659,20 +929,31 @@ impl UiaEngine {
             "elements": elements_json,
             "element_count": elem_count,
             "accessibility_status": accessibility_status,
-            "accessibility_format": if include_text { "full" } else { "not_requested" },
+            "accessibility_revision": a11y_revision,
+            "accessibility_base_revision": a11y_base_revision,
+            "accessibility_delta": a11y_delta,
+            "accessibility_format": a11y_format,
+            "tree_shown_to_model": include_text && tree_shown_to_model,
             "dispatch": "background",
             "accessibility": if include_text {
                 json!({
                     "status": accessibility_status,
-                    "format": "full",
-                    "tree": tree_lines.join("\n"),
+                    "format": a11y_format,
+                    "tree_shown_to_model": tree_shown_to_model,
+                    "base_revision": a11y_base_revision,
+                    "revision": a11y_revision,
+                    "delta": a11y_delta,
+                    "tree": a11y_tree,
                     "wrappers_skipped": wrappers_skipped,
                 })
             } else {
                 Value::Null
             },
-            "message": format!("State captured for '{}' ({elem_count} elements, native UIA)", win.process_name)
+            "message": format!("State captured for '{}' ({elem_count} elements, native UIA, {a11y_format})", win.process_name)
         });
+        if let Some(note) = diff_fallback_note {
+            out["note"] = json!(note);
+        }
         if wrappers_skipped > 0 {
             out["wrappers_skipped"] = json!(wrappers_skipped);
         }

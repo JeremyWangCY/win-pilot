@@ -3723,6 +3723,14 @@ function Do-AppState {
     $accessibilityBaseRevision = $accessibilityDelta.base_revision
     $accessibilityFormat = $accessibilityDelta.format
     $accessibilityTree = Format-AccessibilityTree -Tree $tree -Delta $accessibilityDelta -IncludeElementId:$Skeleton
+    if ($accessibilityFormat -eq 'delta' -and $tree.Count -gt 0) {
+      $fullFormatted = Format-AccessibilityTree -Tree $tree -Delta @{ format = 'full' } -IncludeElementId:$Skeleton
+      if ($fullFormatted.Length -gt 0 -and $accessibilityTree.Length -ge $fullFormatted.Length) {
+        $accessibilityFormat = 'full'
+        $accessibilityTree = $fullFormatted
+        $accessibilityDelta = [ordered]@{ format = 'full'; revision = $accessibilityRevision; base_revision = $accessibilityBaseRevision; fallback_reason = 'diff_too_large'; unchanged_count = $accessibilityDelta.unchanged_count }
+      }
+    }
     if ($DisableDiffing) { $accessibilityDelta = $null }
     $docText = if ($Skeleton) {
       ''
@@ -4620,7 +4628,9 @@ function Invoke-ActionRequest {
       # `disable_diffing` (an accepted alias) returns a complete tree
       # instead of a delta against the previous observation.
       $disableDiffing = Get-PayloadValue 'disable_diffing'
-      if ($null -eq $disableDiffing) { $disableDiffing = $false }
+      $showDiff = Get-PayloadValue 'show_diff'
+      if ($null -eq $disableDiffing) { $disableDiffing = ($showDiff -eq $false) }
+      elseif ($showDiff -eq $false) { $disableDiffing = $true }
       $treeShown = Get-PayloadValue 'tree_shown_to_model'
       if ($null -eq $treeShown) { $treeShown = $true }
       $skeleton = [bool](Get-PayloadValue 'skeleton')
