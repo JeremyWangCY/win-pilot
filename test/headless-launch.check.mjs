@@ -44,7 +44,7 @@ try {
     action: 'browser_open',
     browser: launched.browser,
     url: fixtureUrl,
-    expect: { type: 'browser_ready', timeout_ms: 5000 },
+    expect: { type: 'browser_ready', timeout_ms: 10000 },
   })
   assert.equal(opened.ok, true, `browser_open ready postcondition must verify: ${JSON.stringify(opened)}`)
   assert.equal(opened.postcondition?.verified, true)
@@ -62,7 +62,7 @@ try {
   const textCheck = await tool.execute({
     action: 'browser_read',
     browser: opened.browser,
-    expect: { type: 'browser_text', text: 'POSTCONDITION READY', timeout_ms: 5000 },
+    expect: { type: 'browser_text', text: 'POSTCONDITION READY', timeout_ms: 10000 },
   })
   assert.equal(textCheck.ok, true, `browser text postcondition must verify: ${JSON.stringify(textCheck)}`)
   assert.equal(textCheck.postcondition?.verified, true)

@@ -4,7 +4,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "win-pilot@0.7.1",
+        "win-pilot@0.7.2",
         "mcp"
       ]
     }
